@@ -29,6 +29,22 @@ These are the connector families currently recognized by the component:
     <p className="mt-3 text-sm font-medium">Suunto</p>
   </div>
   <div className="rounded-xl border bg-white px-4 py-5 text-neutral-950 shadow-sm">
+    <img src="/providers/oura.svg" alt="Oura logo" className="h-7 w-auto" />
+    <p className="mt-3 text-sm font-medium">Oura</p>
+  </div>
+  <div className="rounded-xl border bg-white px-4 py-5 text-neutral-950 shadow-sm">
+    <img src="/providers/google-health.svg" alt="Google Health API logo" className="h-7 w-auto" />
+    <p className="mt-3 text-sm font-medium">Google Health API</p>
+  </div>
+  <div className="rounded-xl border bg-white px-4 py-5 text-neutral-950 shadow-sm">
+    <img src="/providers/withings.svg" alt="Withings logo" className="h-7 w-auto" />
+    <p className="mt-3 text-sm font-medium">Withings</p>
+  </div>
+  <div className="rounded-xl border bg-white px-4 py-5 text-neutral-950 shadow-sm">
+    <img src="/providers/ultrahuman.svg" alt="Ultrahuman logo" className="h-7 w-auto" />
+    <p className="mt-3 text-sm font-medium">Ultrahuman</p>
+  </div>
+  <div className="rounded-xl border bg-white px-4 py-5 text-neutral-950 shadow-sm">
     <img src="/providers/apple.svg" alt="Apple logo" className="h-7 w-auto" />
     <p className="mt-3 text-sm font-medium">Apple HealthKit</p>
   </div>
@@ -52,39 +68,32 @@ These are the connector families currently recognized by the component:
 
 ## Support matrix
 
-| Provider | Ingestion path | Current data coverage | Time-series rows | Storage policies | Remote deregistration |
-|---|---|---|---|---|---|
-| Garmin | OAuth sync + push webhooks + durable backfill | Workouts, sleep, time-series, summaries | Yes | Applies | Supported |
-| Strava | OAuth sync + webhook-triggered resync | Workouts, connection lifecycle, sync jobs | No | Currently no-op | Supported |
-| Whoop | OAuth pull + signed v2 targeted-fetch webhooks | Workouts, sleep, time-series, summaries | Yes | Applies | Supported |
-| Polar | OAuth pull + signed targeted-fetch webhooks | Workouts; live `EXERCISE` | No | Currently no-op | Supported |
-| Suunto | OAuth pull + signed inline/targeted webhooks | Workouts, sleep, time-series, summaries | Yes | Applies | Not implemented |
-| Apple HealthKit | Normalized SDK push from your app | Workouts, sleep, time-series, summaries | Yes | Applies | Not applicable |
-| Samsung Health | Normalized SDK push from your app | Workouts, sleep, time-series, summaries | Yes | Applies | Not applicable |
-| Google Health Connect | Normalized SDK push from your app | Workouts, sleep, time-series, summaries | Yes | Applies | Not applicable |
-| Synthetic | Deterministic local generation | Workouts, sleep, time-series, summaries | Yes | Applies | Not applicable |
+| Provider | Identifier | Ingestion path | Current data coverage | Time-series rows | Storage policies | Remote deregistration |
+|---|---|---|---|---|---|---|
+| Garmin | `garmin` | OAuth sync + push webhooks + durable backfill | Workouts, sleep, time-series, summaries, FIT enrichment, MCT | Yes | Applies | Supported |
+| Oura | `oura` | OAuth v2 pull + signed webhook helpers | Workouts, sleep + stages, HR, HRV, SpO2, readiness, activity, summaries | Yes | Applies | Supported |
+| Google Health API | `google_health` | Google OAuth v2 + Health API v4 pull | Workouts, sleep + stages, steps, HR, HRV, SpO2, energy, skin temp, body, summaries | Yes | Applies | Supported |
+| Withings | `withings` | OAuth v2 (RPC) pull | Workouts, sleep + stage timelines, body composition, BP, PWV, activity, summaries | Yes | Applies | Not implemented |
+| Ultrahuman | `ultrahuman` | Partner OAuth v2 + daily metrics pull | Sleep + stages, HR, HRV (RMSSD), skin temp, SpO2, glucose, steps, summaries | Yes | Applies | Supported |
+| Strava | `strava` | OAuth pull + verified webhook resync | Workouts + lap/split segments, connection lifecycle, sync jobs | No | Currently no-op | Supported |
+| Whoop | `whoop` | OAuth v2 pull + signed v2 targeted-fetch webhooks | Workouts, sleep, cycles (steps/energy), recovery, body, summaries | Yes | Applies | Supported |
+| Polar | `polar` | OAuth pull + signed targeted-fetch webhooks | Workouts, sleep + hypnogram, Nightly Recharge (HRV/breathing), continuous HR, activity, summaries | Yes | Applies | Supported |
+| Suunto | `suunto` | OAuth pull + signed inline/targeted webhooks | Workouts, sleep (including SpO2/HRV), time-series, summaries | Yes | Applies | Not implemented |
+| Apple HealthKit | `apple` | Normalized SDK push from your app | Workouts + segments, sleep, time-series, summaries, menstrual cycles | Yes | Applies | Not applicable |
+| Samsung Health | `samsung` | Normalized SDK push from your app | Workouts + segments, sleep, time-series, summaries, menstrual cycles | Yes | Applies | Not applicable |
+| Google Health Connect | `google` | Normalized SDK push from your app | Workouts + segments, sleep, time-series, summaries, menstrual cycles | Yes | Applies | Not applicable |
+| Synthetic | `synthetic` | Deterministic local generation | Workouts, sleep, time-series, summaries | Yes | Applies | Not applicable |
 
 ## Important distinction
 
-Apple HealthKit, Samsung Health, and Google Health Connect are currently supported through your own mobile app or ingestion layer sending normalized payloads.
-
-The component stores and queries that data, but it does not currently fetch it directly from vendor APIs. Synthetic data is generated locally inside the component, has no external credentials, and must be explicitly enabled.
+- **`google` vs `google_health`:** `google` remains the mobile Health Connect SDK push identifier. Use `google_health` for server-side Google Health API v4 OAuth integrations (Fitbit, Pixel Watch, and connected cloud sources).
+- Apple HealthKit (`apple`), Samsung Health (`samsung`), and Google Health Connect (`google`) are supported through your own mobile app or ingestion layer sending normalized payloads. Synthetic data (`synthetic`) is generated locally inside the component, has no external credentials, and must be explicitly enabled.
 
 ## Time-series policies and providers
 
 The storage-policy `provider` field accepts every supported provider key, not only `garmin`.
 
-The policy engine is shared across all ingestion paths and becomes active whenever a source writes `dataPoints` rows. In practice today that means:
-
-- Garmin
-- Whoop
-- Suunto
-- Apple HealthKit
-- Samsung Health
-- Google Health Connect
-- Synthetic
-
-Rules that target `strava` or `polar` are still valid, but they do not currently change time-series storage because those integrations do not currently write `dataPoints`.
+The policy engine is shared across all ingestion paths and becomes active whenever a source writes `dataPoints` rows. Today that covers every provider except `strava`, which currently stores workout events and segments only.
 
 ## Choosing the right integration path
 

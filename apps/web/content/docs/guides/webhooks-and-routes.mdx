@@ -19,6 +19,8 @@ registerRoutes(http, components.wearables, {
   garmin: {
     clientId: process.env.GARMIN_CLIENT_ID,
     clientSecret: process.env.GARMIN_CLIENT_SECRET,
+    requireClientId: true,
+    webhookSecret: process.env.GARMIN_WEBHOOK_SECRET,
     oauthCallbackPath: "/oauth/garmin/callback",
     successRedirectUrl: process.env.NEXT_PUBLIC_APP_URL,
     webhookPath: "/webhooks/garmin/push",
@@ -68,12 +70,27 @@ registration, event coverage, status, retry, retention, and rollback.
 
 ## Strava webhooks
 
-The package exports standalone HTTP handlers for Strava's webhook API:
+Mount Strava webhooks directly through `registerRoutes` (recommended) or use the standalone handlers:
+
+```ts
+registerRoutes(http, components.wearables, {
+  strava: {
+    webhookPath: "/webhooks/strava",
+    verifyToken: process.env.STRAVA_WEBHOOK_VERIFY_TOKEN,
+    webhookSecret: process.env.STRAVA_WEBHOOK_SECRET,
+    subscriptionId: process.env.STRAVA_WEBHOOK_SUBSCRIPTION_ID,
+  },
+});
+```
+
+When configured, `webhookSecret` is verified in constant time against `?token=` or `x-webhook-secret`, and `subscriptionId` is matched on POST payloads. Delete and athlete deauthorization events are confirmed against the Strava API before mutating stored records.
+
+Standalone handlers remain exported for custom routes:
 
 | Endpoint | Handler | Purpose |
 |---|---|---|
 | `GET /webhooks/strava` | `stravaWebhookVerify` | Subscription verification |
-| `POST /webhooks/strava` | `stravaWebhookEvent` | Activity create/update/delete events |
+| `POST /webhooks/strava` | `stravaWebhookEvent` | Verified activity create/update/delete and athlete deauthorization events |
 
 Example:
 

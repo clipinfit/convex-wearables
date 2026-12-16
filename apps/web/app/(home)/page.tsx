@@ -20,6 +20,14 @@ export const metadata: Metadata = {
 
 const providers = [
   { name: "Garmin", logo: "/providers/garmin.svg", path: "Cloud" },
+  { name: "Oura", logo: "/providers/oura.svg", path: "Cloud" },
+  {
+    name: "Google Health",
+    logo: "/providers/google-health.svg",
+    path: "Cloud",
+  },
+  { name: "Withings", logo: "/providers/withings.svg", path: "Cloud" },
+  { name: "Ultrahuman", logo: "/providers/ultrahuman.svg", path: "Cloud" },
   { name: "Strava", logo: "/providers/strava.svg", path: "Cloud" },
   { name: "WHOOP", logo: "/providers/whoop.svg", path: "Cloud" },
   { name: "Polar", logo: "/providers/polar.svg", path: "Cloud" },
@@ -164,11 +172,14 @@ export default function HomePage() {
 
       <section className="hero-section">
         <div className="hero-copy">
-          <Link href="/docs/guides/synthetic-data" className="release-chip">
+          <Link
+            href="/docs/reference/provider-support"
+            className="release-chip"
+          >
             <span className="release-icon">
               <Sparkles className="size-3.5" />
             </span>
-            New: deterministic data with Synth
+            New: Oura, Google Health, Withings &amp; Ultrahuman
             <ArrowRight className="size-3.5" />
           </Link>
 
@@ -202,11 +213,11 @@ export default function HomePage() {
 
           <div className="hero-stats">
             <div>
-              <strong>9</strong>
+              <strong>13</strong>
               <span>providers</span>
             </div>
             <div>
-              <strong>88</strong>
+              <strong>109</strong>
               <span>health metrics</span>
             </div>
             <div>

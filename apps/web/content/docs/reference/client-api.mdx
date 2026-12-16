@@ -39,9 +39,21 @@ administrator authorization. Dry-run is the default.
 
 | Method | Description |
 |---|---|
-| `getEvents(ctx, { userId, category, startDate?, endDate?, limit?, cursor? })` | Paginated events query |
-| `getEventsWithSources(ctx, { userId, category, provider?, dataSourceId?, ... })` | Paginated events with a normalized provider/writer/device sidecar |
+| `getEvents(ctx, { userId, category, startDate?, endDate?, isNap?, limit?, cursor? })` | Paginated events query (optional `isNap` filter for sleep) |
+| `getEventsWithSources(ctx, { userId, category, provider?, dataSourceId?, isNap?, ... })` | Paginated events with a normalized provider/writer/device sidecar |
 | `getEvent(ctx, { eventId })` | Get a single event |
+
+## Sleep, backfill, and security utilities
+
+The package also exports pure client-side helpers:
+
+| Helper | Description |
+|---|---|
+| `isSleepSessionFinal({ provider, providerState?, endDatetime, now?, latestProviderDataAt? })` | Determine whether a sleep session is final (no further provider updates expected) |
+| `inferNapFlags(sessions, options?)` | Infer `isNap` flags for providers/SDKs that do not emit a nap flag |
+| `computeReconnectBackfillWindow({ provider, lastSyncedAt?, now?, overlapMs?, fallbackDays? })` | Compute a reconnect backfill window capped by `maxHistoricalDays` |
+| `isAllowedRedirectUri(redirectUri, allowlist)` | Validate an OAuth redirect URI against configured allowed URIs/origins |
+| `DEVICE_TYPES` | Canonical device-type taxonomy (`watch`, `ring`, `scale`, `chest_strap`, `bp_monitor`, `sleep_monitor`, etc.) |
 
 ## Time series
 
@@ -97,7 +109,7 @@ See [Synthetic Data](/docs/guides/synthetic-data) for profiles, deterministic se
 
 | Method | Description |
 |---|---|
-| `generateAuthUrl(ctx, { userId, provider, redirectUri })` | Build an authorization URL |
+| `generateAuthUrl(ctx, { userId, provider, redirectUri })` | Build an authorization URL (enforces `allowedRedirectUris` when configured) |
 | `handleCallback(ctx, { provider, state, code })` | Exchange the OAuth callback code and persist the connection |
 
 ## Lifecycle

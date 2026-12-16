@@ -2,9 +2,9 @@
 
 [![Convex Component](https://www.convex.dev/components/badge/clipin/convex-wearables)](https://www.convex.dev/components/clipin/convex-wearables)
 
-A [Convex component](https://docs.convex.dev/components) for wearable device integrations. Sync health data from **Garmin, Strava, Whoop, Polar, Suunto, Apple HealthKit, Samsung Health, and Google Health Connect**, or generate it with the built-in **Synthetic provider**, in your Convex app.
+A [Convex component](https://docs.convex.dev/components) for wearable device integrations. Sync health data from **Garmin, Oura, Google Health API, Withings, Ultrahuman, Strava, Whoop, Polar, Suunto, Apple HealthKit, Samsung Health, and Google Health Connect**, or generate it with the built-in **Synthetic provider**, in your Convex app.
 
-Built as a drop-in module: install the component, pass your provider credentials, and start querying workouts, sleep sessions, heart rate, and 88 pre-defined health metrics — all in TypeScript, no backend glue code required.
+Built as a drop-in module: install the component, pass your provider credentials, and start querying workouts, sleep sessions, heart rate, and 109 pre-defined health metrics — all in TypeScript, no backend glue code required.
 
 ## Inspiration
 
@@ -23,7 +23,7 @@ lifecycle operations, and deterministic synthetic data.
 - **Automatic sync** — cron-triggered or on-demand data fetching from provider APIs
 - **Normalized data model** — workouts, sleep, time-series metrics, and daily summaries in a unified schema
 - **40+ workout types** mapped to a unified taxonomy (running, cycling, swimming, yoga, etc.)
-- **88 pre-defined series types** — heart rate, HRV, SpO2, steps, weight, body temperature, and more
+- **109 pre-defined series types** — heart rate, HRV, SpO2, steps, weight, body composition, skin temperature deviation, blood pressure, PWV, and more
 - **Cursor-based pagination** — efficient data access within Convex's scan limits
 - **Configurable time-series storage policy** — keep full raw data, retain recent raw + historical rollups, or store rollups only
 - **Deduplication** — events and data points are deduped by external ID and source+timestamp

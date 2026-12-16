@@ -1,6 +1,58 @@
 # Upgrading and Data Migrations
 
-## Unreleased: OAuth and sync reliability
+## Unreleased: New providers, webhook hardening, and sync reliability
+
+### New cloud providers (`oura`, `ultrahuman`, `google_health`, `withings`)
+
+`ProviderName` and the component schema's `providerName` union now include four
+additional cloud providers:
+
+- `oura`: Oura Ring API v2 (OAuth, workouts, sleep + stages, HR, HRV, SpO2, readiness, activity, summaries, and webhook signature verification helpers)
+- `ultrahuman`: Ultrahuman Partnership API (OAuth, sleep + stages, HR, HRV RMSSD, skin temperature, SpO2, glucose, steps, summaries)
+- `google_health`: Google Health API v4 (OAuth with offline consent, workouts, sleep + stages, activity, vitals, and summaries). Kept distinct from `google`, which remains the mobile Health Connect SDK push identifier.
+- `withings`: Withings Public Health API (OAuth RPC envelope, body composition, blood pressure, pulse wave velocity, sleep stage timelines, workouts, and daily activity)
+
+This is an additive minor change with no existing-row migration. Review any
+exhaustive TypeScript switches over `ProviderName` in host apps before updating.
+
+### Existing provider and SDK improvements
+
+- **Polar:** Fixed exercise timestamp normalization so naive local wall-clock
+  timestamps subtract `start_time_utc_offset` instead of adding it. Added Polar
+  sleep (with deduplicated hypnogram intervals), Nightly Recharge HRV/breathing
+  rate, continuous heart rate, and daily activity sync.
+- **Garmin:** Merged multi-activity Garmin epoch slots sharing `startTimeInSeconds`,
+  preserved the day's highest Body Battery peak across `stressDetails` pushes,
+  added `bone_mass`, `body_water_percentage`, `skin_temperature_deviation`, and
+  `exercise_time` series ingestion, and guarded malformed `userPermissionsChange`
+  payloads.
+- **Suunto:** Kept unreported sleep stage durations `undefined` instead of `0`,
+  parsed naive timestamps as UTC, and extracted `Spo2Max` and `AvgHRV` from sleep
+  entries.
+- **Strava:** Added `HybridRacing` workout mapping and `normalizeStravaActivitySegments`
+  / `fetchStravaActivitySegments` for laps and metric splits.
+- **WHOOP:** Added `/developer/v2/cycle` step count and active energy ingestion
+  anchored to the cycle's local calendar date, plus expanded sport mappings.
+- **SDK push & helpers:** Added optional workout `segments` and `menstrualCycles`
+  ingestion, suppressed relaying iPhone device models on third-party HealthKit
+  writer records, added `isNap` filtering on `getEvents` / `getEventsWithSources`,
+  expanded `SERIES_TYPES` to 109 metrics and exported `DEVICE_TYPES`,
+  `isSleepSessionFinal`, `inferNapFlags`, and `computeReconnectBackfillWindow`.
+
+### Opt-in webhook and OAuth security controls
+
+All security controls are opt-in and backward-compatible by default:
+
+- Configure `allowedRedirectUris` on `WearablesClient` to restrict OAuth redirect
+  URIs in `generateAuthUrl`.
+- Configure `garmin.webhookSecret` (`GARMIN_WEBHOOK_SECRET`) and/or
+  `garmin.requireClientId: true` on `registerRoutes`.
+- Configure `strava` in `registerRoutes` (or `STRAVA_WEBHOOK_SECRET` and
+  `STRAVA_WEBHOOK_SUBSCRIPTION_ID`) to authenticate Strava POST webhooks. Delete
+  and athlete deauthorization webhooks are confirmed against the Strava API
+  before mutating stored records.
+
+### OAuth and sync reliability
 
 WHOOP data requests now use the `/developer/v2` API paths. Recovery notifications
 resolve the sleep ID to a cycle ID before fetching recovery. Pulls and webhooks
