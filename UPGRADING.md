@@ -1,6 +1,6 @@
 # Upgrading and Data Migrations
 
-## Unreleased: New providers, webhook hardening, and sync reliability
+## Version 2.1.0: New providers, webhook hardening, and sync reliability
 
 ### New cloud providers (`oura`, `ultrahuman`, `google_health`, `withings`)
 
@@ -69,10 +69,9 @@ up to three retries; exhausted retries produce an operational warning.
 
 Deploy the component schema and functions together. Two optional connection
 fields, `oauthGrantId` and `tokenRefreshLease`, require no existing-row migration
-or new index. Under this repository's semver policy, these additive fields make
-the release a minor version. This change does not set or publish a version.
-Keep these schema fields if rolling back code after new connections are written.
-Older refresh code does not provide the coordination guarantees of this update.
+or new index. Keep these schema fields if rolling back code after new
+connections are written. Older refresh code does not provide the coordination
+guarantees of this update.
 
 With outgoing capture enabled, completed and failed sync jobs now emit their
 terminal event in the same transaction as the job update. Duplicate and stale
