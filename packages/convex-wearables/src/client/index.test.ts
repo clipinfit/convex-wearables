@@ -470,7 +470,17 @@ describe("package exports", () => {
       restPull: true,
       maxHistoricalDays: 31,
     });
-    expect(client.getAllProviderCapabilityInfo()).toHaveLength(11);
+    expect(getProviderCapabilityInfo("google_health")).toMatchObject({
+      restPull: true,
+      clientSdk: false,
+      webhookPing: true,
+    });
+    expect(getProviderCapabilityInfo("withings")).toMatchObject({
+      restPull: true,
+      webhookPing: true,
+      webhookRegistrationApi: true,
+    });
+    expect(client.getAllProviderCapabilityInfo()).toHaveLength(13);
   });
 
   it("passes provider-specific pull lookback configuration to sync actions", async () => {

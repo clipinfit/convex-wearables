@@ -12,6 +12,8 @@ export const providerName = v.union(
   v.literal("strava"),
   v.literal("oura"),
   v.literal("ultrahuman"),
+  v.literal("google_health"),
+  v.literal("withings"),
   v.literal("apple"),
   v.literal("samsung"),
   v.literal("google"),

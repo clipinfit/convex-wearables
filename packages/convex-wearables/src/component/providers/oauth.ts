@@ -163,6 +163,12 @@ export async function exchangeCodeForTokens(
     body.set("code_verifier", codeVerifier);
   }
 
+  if (config.extraTokenParams) {
+    for (const [key, value] of Object.entries(config.extraTokenParams)) {
+      body.set(key, value);
+    }
+  }
+
   const headers: Record<string, string> = {
     "Content-Type": "application/x-www-form-urlencoded",
     Accept: "application/json",
@@ -192,7 +198,11 @@ export async function exchangeCodeForTokens(
     });
   }
 
-  return (await response.json()) as OAuthTokenResponse;
+  const rawPayload: unknown = await response.json();
+  if (config.parseTokenResponse) {
+    return config.parseTokenResponse(rawPayload, "token_exchange");
+  }
+  return rawPayload as OAuthTokenResponse;
 }
 
 // ---------------------------------------------------------------------------
@@ -225,6 +235,12 @@ export async function refreshAccessToken(
     body.set("client_secret", config.clientSecret);
   }
 
+  if (config.extraTokenParams) {
+    for (const [key, value] of Object.entries(config.extraTokenParams)) {
+      body.set(key, value);
+    }
+  }
+
   const response = await fetch(config.endpoints.tokenUrl, {
     method: "POST",
     headers,
@@ -240,7 +256,10 @@ export async function refreshAccessToken(
     });
   }
 
-  const payload: unknown = await response.json();
+  const rawPayload: unknown = await response.json();
+  const payload: unknown = config.parseTokenResponse
+    ? config.parseTokenResponse(rawPayload, "token_refresh")
+    : rawPayload;
   if (
     !payload ||
     typeof payload !== "object" ||

@@ -16,6 +16,8 @@ export type ProviderName =
   | "strava"
   | "oura"
   | "ultrahuman"
+  | "google_health"
+  | "withings"
   | "apple"
   | "samsung"
   | "google"

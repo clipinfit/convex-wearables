@@ -23,8 +23,15 @@ export interface OAuthProviderConfig {
   defaultScope: string;
   usePkce: boolean;
   authMethod: AuthMethod;
-  /** Extra query params on the authorize URL (e.g. Suunto subscription key). */
+  /** Extra query params on the authorize URL (e.g. Suunto subscription key, Google offline consent). */
   extraAuthorizeParams?: Record<string, string>;
+  /** Extra form params on token exchange/refresh requests (e.g. Withings `action=requesttoken`). */
+  extraTokenParams?: Record<string, string>;
+  /** Optional custom token response parser (e.g. Withings `{ status, body }` envelope). */
+  parseTokenResponse?: (
+    raw: unknown,
+    operation: "token_exchange" | "token_refresh",
+  ) => OAuthTokenResponse;
   /** Extra headers to attach to provider API requests. */
   defaultHeaders?: Record<string, string>;
 }

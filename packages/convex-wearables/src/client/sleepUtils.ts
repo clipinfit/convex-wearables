@@ -43,7 +43,7 @@ export function isSleepSessionFinal(input: SleepFinalityInput): boolean {
     return now >= input.endDatetime + 6 * MS_PER_HOUR;
   }
 
-  if (input.provider === ("google_health" as string)) {
+  if (input.provider === "google_health") {
     return state === "processed" || now >= input.endDatetime + 24 * MS_PER_HOUR;
   }
 

@@ -3,6 +3,7 @@
  */
 
 import { garminProvider } from "./garmin";
+import { googleHealthProvider } from "./googleHealth";
 import { ouraProvider } from "./oura";
 import { polarProvider } from "./polar";
 import { stravaProvider } from "./strava";
@@ -10,6 +11,7 @@ import { suuntoProvider } from "./suunto";
 import type { ProviderAdapter } from "./types";
 import { ultrahumanProvider } from "./ultrahuman";
 import { whoopProvider } from "./whoop";
+import { withingsProvider } from "./withings";
 
 // ---------------------------------------------------------------------------
 // Provider definition
@@ -23,6 +25,8 @@ const PROVIDERS: Record<string, ProviderAdapter> = {
   suunto: suuntoProvider,
   oura: ouraProvider,
   ultrahuman: ultrahumanProvider,
+  google_health: googleHealthProvider,
+  withings: withingsProvider,
 };
 
 /**
