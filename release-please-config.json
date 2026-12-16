@@ -1,0 +1,20 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "node",
+  "include-component-in-tag": false,
+  "include-v-in-tag": true,
+  "bootstrap-sha": "4d53554a06ed2730fc5a2f6f487982aae5fdb586",
+  "packages": {
+    "packages/convex-wearables": {
+      "package-name": "@clipin/convex-wearables",
+      "changelog-path": "CHANGELOG.md",
+      "extra-files": [
+        {
+          "type": "json",
+          "path": "/package-lock.json",
+          "jsonpath": "$.packages['packages/convex-wearables'].version"
+        }
+      ]
+    }
+  }
+}

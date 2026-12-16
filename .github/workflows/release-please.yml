@@ -1,0 +1,47 @@
+name: Release Please
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open or update the release PR
+        id: release
+        uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+      # Name the pending UPGRADING.md sections after the release version.
+      - name: Checkout release PR branch
+        if: ${{ steps.release.outputs.pr }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
+
+      - name: Version the Unreleased upgrade notes
+        if: ${{ steps.release.outputs.pr }}
+        run: |
+          version=$(node -p "require('./packages/convex-wearables/package.json').version")
+          sed -i "s/^## Unreleased:/## Version ${version}:/" UPGRADING.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add UPGRADING.md
+          if git diff --cached --quiet; then
+            echo "UPGRADING.md has no Unreleased sections."
+          else
+            git commit -m "docs: version unreleased upgrade notes"
+            git push
+          fi
