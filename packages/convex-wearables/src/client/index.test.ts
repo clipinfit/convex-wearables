@@ -7,6 +7,7 @@ import {
   getSdkSyncUrl,
   getSdkSyncV2Path,
   getSdkSyncV2Url,
+  isAllowedRedirectUri,
   oauthCallback,
   registerRoutes,
   stravaWebhookEvent,
@@ -774,5 +775,120 @@ describe("registerRoutes", () => {
     expect(JSON.parse((scheduled[0]?.args as { payloadJson: string }).payloadJson)).toMatchObject({
       dailies: [{ summaryId: "daily-1" }],
     });
+  });
+
+  it("enforces Garmin webhook secret and fail-closed requireClientId when enabled", async () => {
+    const routes: Array<{
+      handler: { _handler: (ctx: unknown, request: Request) => Promise<Response> };
+      method: string;
+      path: string;
+    }> = [];
+    const http = { route: (route: (typeof routes)[number]) => routes.push(route) };
+    const component = {
+      garminWebhooks: { processPushPayload: "garmin-push" },
+    } as unknown as WearablesComponent;
+
+    registerRoutes(http as never, component, {
+      garmin: {
+        webhookSecret: "garmin-secret",
+        requireClientId: true,
+        clientId: "expected-id",
+      },
+    });
+
+    const pushRoute = routes.find((r) => r.path === "/webhooks/garmin/push")!;
+    const ctx = { scheduler: { runAfter: async () => "job-1" } };
+
+    const noSecret = await pushRoute.handler._handler(
+      ctx,
+      new Request("https://example.com/webhooks/garmin/push", {
+        method: "POST",
+        headers: { "garmin-client-id": "expected-id" },
+        body: "{}",
+      }),
+    );
+    expect(noSecret.status).toBe(401);
+
+    const valid = await pushRoute.handler._handler(
+      ctx,
+      new Request("https://example.com/webhooks/garmin/push?token=garmin-secret", {
+        method: "POST",
+        headers: { "garmin-client-id": "expected-id" },
+        body: "{}",
+      }),
+    );
+    expect(valid.status).toBe(200);
+  });
+
+  it("validates OAuth redirect URIs against allowedRedirectUris", () => {
+    const allowlist = [
+      "https://app.example.com",
+      "https://portal.example.com/oauth/callback",
+      "clipin://oauth/callback",
+    ];
+    expect(isAllowedRedirectUri("https://app.example.com/any/path", allowlist)).toBe(true);
+    expect(isAllowedRedirectUri("https://portal.example.com/oauth/callback", allowlist)).toBe(true);
+    expect(isAllowedRedirectUri("clipin://oauth/callback", allowlist)).toBe(true);
+    expect(isAllowedRedirectUri("https://portal.example.com/other", allowlist)).toBe(false);
+    expect(isAllowedRedirectUri("https://app.example.com.evil.com/cb", allowlist)).toBe(false);
+    expect(isAllowedRedirectUri("javascript:alert(1)", allowlist)).toBe(false);
+  });
+
+  it("registers opt-in Strava webhook routes with secret and subscription verification", async () => {
+    const routes: Array<{
+      handler: { _handler: (ctx: unknown, request: Request) => Promise<Response> };
+      method: string;
+      path: string;
+    }> = [];
+    const http = { route: (route: (typeof routes)[number]) => routes.push(route) };
+    const actionCalls: Array<{ ref: unknown; args: unknown }> = [];
+    const component = {
+      httpHandlers: { processStravaWebhookEvent: "strava-event" },
+    } as unknown as WearablesComponent;
+
+    registerRoutes(http as never, component, {
+      garmin: false,
+      strava: {
+        verifyToken: "verify-123",
+        webhookSecret: "post-secret",
+        subscriptionId: "777",
+      },
+    });
+
+    const getRoute = routes.find((r) => r.path === "/webhooks/strava" && r.method === "GET")!;
+    const postRoute = routes.find((r) => r.path === "/webhooks/strava" && r.method === "POST")!;
+
+    const challenge = await getRoute.handler._handler(
+      {},
+      new Request(
+        "https://example.com/webhooks/strava?hub.mode=subscribe&hub.challenge=abc&hub.verify_token=verify-123",
+      ),
+    );
+    expect(challenge.status).toBe(200);
+    expect(await challenge.json()).toEqual({ "hub.challenge": "abc" });
+
+    const wrongSub = await postRoute.handler._handler(
+      { runAction: async () => ({ status: 200, message: "OK" }) },
+      new Request("https://example.com/webhooks/strava?token=post-secret", {
+        method: "POST",
+        body: JSON.stringify({ subscription_id: 888, object_type: "activity" }),
+      }),
+    );
+    expect(wrongSub.status).toBe(401);
+
+    const ok = await postRoute.handler._handler(
+      {
+        runAction: async (ref: unknown, args: unknown) => {
+          actionCalls.push({ ref, args });
+          return { status: 200, message: "OK" };
+        },
+      },
+      new Request("https://example.com/webhooks/strava?token=post-secret", {
+        method: "POST",
+        body: JSON.stringify({ subscription_id: 777, object_type: "activity", object_id: 1 }),
+      }),
+    );
+    expect(ok.status).toBe(200);
+    expect(actionCalls).toHaveLength(1);
   });
 });

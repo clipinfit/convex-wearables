@@ -75,6 +75,7 @@ import type {
   SourceAwareHealthEvent,
   SourceAwareTimeSeriesResult,
   StartDataDeletionResult,
+  StravaRoutesConfig,
   SyncJob,
   SyncStatus,
   SyntheticDataClearCounts,
@@ -174,6 +175,7 @@ export type {
   SourceAwareHealthEvent,
   SourceAwareTimeSeriesResult,
   StartDataDeletionResult,
+  StravaRoutesConfig,
   SyncJob,
   SyncStatus,
   SyntheticDataClearCounts,
@@ -623,6 +625,12 @@ export class WearablesClient {
     ctx: ActionRunner,
     args: { userId: string; provider: ProviderName; redirectUri: string },
   ): Promise<string> {
+    if (
+      this.config.allowedRedirectUris &&
+      !isAllowedRedirectUri(args.redirectUri, this.config.allowedRedirectUris)
+    ) {
+      throw new Error(`Redirect URI is not in allowedRedirectUris: "${args.redirectUri}"`);
+    }
     const credentials = this.requireProviderCredentials(args.provider);
 
     return await ctx.runAction(this.component.oauthActions.generateAuthUrl, {
@@ -1246,6 +1254,68 @@ export class WearablesClient {
 }
 
 /**
+ * Validate an OAuth redirect URI against an explicit allowlist of URIs or origins.
+ *
+ * - An allowlist entry with only an origin (e.g. `https://app.example.com`) permits
+ *   any path on that exact origin.
+ * - An allowlist entry with a specific path (e.g. `https://app.example.com/oauth/cb`
+ *   or `myapp://oauth/callback`) requires an exact scheme + host + path match.
+ */
+export function isAllowedRedirectUri(redirectUri: string, allowlist: string[]): boolean {
+  let candidate: URL;
+  try {
+    candidate = new URL(redirectUri);
+  } catch {
+    return false;
+  }
+
+  for (const entry of allowlist) {
+    let allowed: URL;
+    try {
+      allowed = new URL(entry);
+    } catch {
+      continue;
+    }
+
+    if (candidate.protocol !== allowed.protocol) continue;
+    if (candidate.hostname.toLowerCase() !== allowed.hostname.toLowerCase()) continue;
+    if (candidate.port !== allowed.port) continue;
+
+    const isHttp = allowed.protocol === "https:" || allowed.protocol === "http:";
+    const isOriginOnly = isHttp && (allowed.pathname === "/" || allowed.pathname === "");
+    if (isOriginOnly) {
+      return true;
+    }
+    if (candidate.pathname === allowed.pathname) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function constantTimeEquals(left: string, right: string): boolean {
+  const leftBytes = new TextEncoder().encode(left);
+  const rightBytes = new TextEncoder().encode(right);
+  const length = Math.max(leftBytes.length, rightBytes.length);
+  let diff = leftBytes.length ^ rightBytes.length;
+  for (let i = 0; i < length; i += 1) {
+    diff |= (leftBytes[i] ?? 0) ^ (rightBytes[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+function extractRequestSecretToken(request: Request): string | null {
+  const header = request.headers.get("x-webhook-secret");
+  if (header) return header;
+  try {
+    return new URL(request.url).searchParams.get("token");
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Register HTTP routes for wearable provider integrations.
  *
  * Registers Garmin webhook routes and the optional normalized SDK push route
@@ -1257,9 +1327,11 @@ export function registerRoutes(
   config?: RegisterRoutesConfig,
 ) {
   const garminConfig = config?.garmin;
+  const stravaConfig = config?.strava;
   const sdkConfig = config?.sdk;
   const providerWebhookConfig = config?.providerWebhooks;
   const registerGarminRoutes = garminConfig !== false;
+  const registerStravaRoutes = stravaConfig !== undefined && stravaConfig !== false;
   const registerSdkRoutes = sdkConfig !== undefined && sdkConfig !== false;
   const registerProviderWebhooks =
     providerWebhookConfig !== undefined && providerWebhookConfig !== false;
@@ -1269,6 +1341,8 @@ export function registerRoutes(
     const healthPath = garminConfig?.healthPath ?? "/webhooks/garmin/health";
     const oauthCallbackPath = garminConfig?.oauthCallbackPath ?? "/oauth/garmin/callback";
     const expectedClientId = garminConfig?.clientId ?? process.env.GARMIN_CLIENT_ID;
+    const requireClientId = garminConfig?.requireClientId ?? false;
+    const garminWebhookSecret = garminConfig?.webhookSecret ?? process.env.GARMIN_WEBHOOK_SECRET;
     const clientSecret = garminConfig?.clientSecret ?? process.env.GARMIN_CLIENT_SECRET;
     const successRedirectUrl =
       garminConfig?.successRedirectUrl ??
@@ -1280,7 +1354,19 @@ export function registerRoutes(
       path: webhookPath,
       method: "POST",
       handler: httpActionGeneric(async (ctx, request) => {
+        if (garminWebhookSecret) {
+          const provided = extractRequestSecretToken(request);
+          if (!provided || !constantTimeEquals(provided, garminWebhookSecret)) {
+            return new Response("Unauthorized", { status: 401 });
+          }
+        }
+
         const garminClientId = request.headers.get("garmin-client-id");
+
+        if (requireClientId && !expectedClientId) {
+          console.warn("Garmin webhook rejected because GARMIN_CLIENT_ID is not configured");
+          return new Response("Unauthorized", { status: 401 });
+        }
 
         if (expectedClientId && garminClientId !== expectedClientId) {
           console.warn("Garmin webhook rejected invalid client ID", {
@@ -1423,6 +1509,72 @@ export function registerRoutes(
         }),
       });
     }
+  }
+
+  if (registerStravaRoutes) {
+    const webhookPath = stravaConfig.webhookPath ?? "/webhooks/strava";
+    const expectedVerifyToken = stravaConfig.verifyToken ?? process.env.STRAVA_WEBHOOK_VERIFY_TOKEN;
+    const expectedSecret = stravaConfig.webhookSecret ?? process.env.STRAVA_WEBHOOK_SECRET;
+    const expectedSubscriptionId =
+      stravaConfig.subscriptionId ?? process.env.STRAVA_WEBHOOK_SUBSCRIPTION_ID;
+
+    http.route({
+      path: webhookPath,
+      method: "GET",
+      handler: httpActionGeneric(async (_ctx, request) => {
+        const url = new URL(request.url);
+        const mode = url.searchParams.get("hub.mode");
+        const challenge = url.searchParams.get("hub.challenge");
+        const verifyToken = url.searchParams.get("hub.verify_token");
+
+        if (mode !== "subscribe" || !challenge) {
+          return new Response("Invalid request", { status: 400 });
+        }
+        if (
+          !verifyToken ||
+          !expectedVerifyToken ||
+          !constantTimeEquals(verifyToken, expectedVerifyToken)
+        ) {
+          return new Response("Forbidden", { status: 403 });
+        }
+        return new Response(JSON.stringify({ "hub.challenge": challenge }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    });
+
+    http.route({
+      path: webhookPath,
+      method: "POST",
+      handler: httpActionGeneric(async (ctx, request) => {
+        if (expectedSecret) {
+          const provided = extractRequestSecretToken(request);
+          if (!provided || !constantTimeEquals(provided, expectedSecret)) {
+            return new Response("Unauthorized", { status: 401 });
+          }
+        }
+
+        let body: Record<string, unknown>;
+        try {
+          body = (await request.json()) as Record<string, unknown>;
+        } catch {
+          return new Response("Bad request", { status: 400 });
+        }
+
+        if (
+          expectedSubscriptionId &&
+          String(body.subscription_id ?? "") !== expectedSubscriptionId
+        ) {
+          return new Response("Unauthorized", { status: 401 });
+        }
+
+        const result = (await ctx.runAction(component.httpHandlers.processStravaWebhookEvent, {
+          payloadJson: JSON.stringify(body),
+        })) as { status: number; message: string };
+        return new Response(result.message, { status: result.status });
+      }),
+    });
   }
 
   if (registerProviderWebhooks) {

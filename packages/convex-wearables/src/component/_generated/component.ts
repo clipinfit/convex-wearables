@@ -21,6 +21,7 @@ type Modules = {
   garminActivityFiles: typeof import("../garminActivityFiles.js");
   garminActivityFileJobs: typeof import("../garminActivityFileJobs.js");
   garminWebhooks: typeof import("../garminWebhooks.js");
+  httpHandlers: typeof import("../httpHandlers.js");
   lifecycle: typeof import("../lifecycle.js");
   menstrualCycles: typeof import("../menstrualCycles.js");
   oauthActions: typeof import("../oauthActions.js");

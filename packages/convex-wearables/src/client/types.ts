@@ -189,6 +189,12 @@ export interface WearablesConfig {
    */
   pullSyncLookbackHours?: number | Partial<Record<CredentialedProviderName, number>>;
   /**
+   * Optional allowlist of permitted OAuth redirect URIs (or origins).
+   * When configured, `generateAuthUrl` rejects any redirect URI not matching
+   * an entry in this list.
+   */
+  allowedRedirectUris?: string[];
+  /**
    * Optional function reference called when new data is synced.
    * The host app can use this to trigger downstream processing.
    */
@@ -294,6 +300,16 @@ export interface GarminRoutesConfig {
   healthPath?: string | false;
   /** Expected Garmin client ID. Defaults to `process.env.GARMIN_CLIENT_ID`. */
   clientId?: string;
+  /**
+   * Require `garmin-client-id` validation even if `GARMIN_CLIENT_ID` is unset
+   * (fails closed with 401 when true). Defaults to false for backward compatibility.
+   */
+  requireClientId?: boolean;
+  /**
+   * Optional shared secret token verified against `?token=` or `x-webhook-secret`
+   * on Garmin push webhook requests. Defaults to `process.env.GARMIN_WEBHOOK_SECRET`.
+   */
+  webhookSecret?: string;
   /** Garmin client secret. Defaults to `process.env.GARMIN_CLIENT_SECRET`. */
   clientSecret?: string;
   /** Route that receives the Garmin OAuth callback. */
@@ -440,12 +456,28 @@ export interface ProviderWebhookStatus {
   updatedAt: number;
 }
 
+export interface StravaRoutesConfig {
+  /** Route for Strava webhook verification (GET) and events (POST). Defaults to `/webhooks/strava`. */
+  webhookPath?: string;
+  /** Verify token for Strava GET subscription challenge. Defaults to `process.env.STRAVA_WEBHOOK_VERIFY_TOKEN`. */
+  verifyToken?: string;
+  /** Optional shared secret verified against `?token=` or `x-webhook-secret` on POST events. Defaults to `process.env.STRAVA_WEBHOOK_SECRET`. */
+  webhookSecret?: string;
+  /** Optional expected Strava `subscription_id` on POST events. Defaults to `process.env.STRAVA_WEBHOOK_SUBSCRIPTION_ID`. */
+  subscriptionId?: string;
+}
+
 export interface RegisterRoutesConfig {
   /**
    * Garmin webhook routes.
    * Pass `false` to skip registering Garmin routes.
    */
   garmin?: GarminRoutesConfig | false;
+  /**
+   * Optional Strava webhook verification (GET) and event (POST) routes.
+   * Omitted by default; pass a config object to register them.
+   */
+  strava?: StravaRoutesConfig | false;
   /**
    * Normalized SDK push route for Apple Health / Google Health Connect / Samsung Health.
    * Omitted by default; pass a config object to register it.
