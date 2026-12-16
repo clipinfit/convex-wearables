@@ -1,5 +1,34 @@
 # Upgrading and Data Migrations
 
+## Unreleased: Withings mapping fixes
+
+These fixes correct how Withings data is classified. They need no schema change
+and no migration. Only data written by 2.1.0 from Withings is affected.
+
+- **Measure types.** Withings type 155 is vascular age. It now writes
+  `cardiovascular_age` instead of `withings_metabolic_age`. Type 227 (metabolic
+  age) now writes `withings_metabolic_age`. Type 12 is a generic temperature
+  that can be an environmental reading, so it no longer writes
+  `body_temperature`. Type 71 still writes `body_temperature`.
+- **Workout categories.** The category table now follows the Withings OpenAPI
+  reference. 2.1.0 used a wrong table for most categories. For example, it
+  stored badminton (15) as `strength_training`, yoga (28) as `snowboarding`, and
+  Pilates (19) as `dance`. Category 128 ("no activity") no longer creates a
+  workout; 2.1.0 stored it as `golf`.
+- **Sleep.** Sleep states 4 and 5 (sleep without stage detail) now write the
+  `asleep` stage, and state 15 writes `awake`. Before, these intervals were
+  dropped. `sleep_score` is no longer used as sleep efficiency when
+  `sleep_efficiency` is missing.
+
+Existing rows are not rewritten. A pull sync over the affected range updates
+Withings workout types and sleep sessions in place, because their external IDs
+do not change. A re-sync does not delete the category 128 workouts that 2.1.0
+wrote: find them by type `golf` with source `withings` and delete them if needed.
+Measure points written by 2.1.0 keep their old series type: find
+them by the external ID suffix `:155` (stored as `withings_metabolic_age`) or
+`:12` (stored as `body_temperature`), and delete them if your app needs a clean
+history.
+
 ## Version 2.1.0: New providers, webhook hardening, and sync reliability
 
 ### New cloud providers (`oura`, `ultrahuman`, `google_health`, `withings`)

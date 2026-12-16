@@ -264,4 +264,86 @@ describe("withingsProvider", () => {
     });
     expect(sleep.sleepStages?.map((s) => s.stage)).toEqual(["light", "deep"]);
   });
+
+  it("maps Withings measure types by the official type codes", () => {
+    const measures = normalizeWithingsMeasureGroup({
+      grpid: 902,
+      date: 1_773_648_000,
+      category: 1,
+      measures: [
+        { type: 155, value: 41, unit: 0 }, // vascular (cardiovascular) age
+        { type: 227, value: 38, unit: 0 }, // metabolic age
+        { type: 12, value: 215, unit: -1 }, // generic temperature, can be environmental
+        { type: 71, value: 368, unit: -1 }, // body temperature
+      ],
+    });
+    expect(measures.map((m) => [m.seriesType, m.value])).toEqual([
+      ["cardiovascular_age", 41],
+      ["withings_metabolic_age", 38],
+      ["body_temperature", 36.8],
+    ]);
+  });
+
+  it("maps Withings workout categories by the official category codes", () => {
+    const workout = (category: number) =>
+      normalizeWithingsWorkout({
+        id: category,
+        category,
+        startdate: 1_773_648_000,
+        enddate: 1_773_651_600,
+      });
+    expect(workout(15)?.type).toBe("badminton");
+    expect(workout(16)?.type).toBe("strength_training");
+    expect(workout(19)?.type).toBe("pilates");
+    expect(workout(28)?.type).toBe("yoga");
+    expect(workout(33)?.type).toBe("martial_arts");
+    expect(workout(187)?.type).toBe("rowing");
+    expect(workout(307)?.type).toBe("treadmill");
+    expect(workout(498)?.type).toBe("trail_running");
+    expect(workout(9999)?.type).toBe("other");
+    expect(workout(128)).toBeNull();
+  });
+
+  it("keeps unstaged Withings sleep and does not use sleep_score as efficiency", () => {
+    const sleep = normalizeWithingsSleep(
+      {
+        id: 78,
+        startdate: 1_773_615_600,
+        enddate: 1_773_626_400,
+        data: { sleep_score: 81 },
+      },
+      [
+        { startdate: 1_773_615_600, enddate: 1_773_619_200, state: 4 },
+        { startdate: 1_773_619_200, enddate: 1_773_622_800, state: 5 },
+        { startdate: 1_773_622_800, enddate: 1_773_626_400, state: 15 },
+      ],
+    );
+    expect(sleep.sleepEfficiencyScore).toBeUndefined();
+    expect(sleep.sleepStages?.map((s) => s.stage)).toEqual(["asleep", "asleep", "awake"]);
+  });
+
+  it("drops Withings no-activity workouts during pull sync", async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = String(init?.body ?? "");
+      if (body.includes("action=getworkouts")) {
+        return jsonResponse({
+          status: 0,
+          body: {
+            series: [
+              { id: 1, category: 128, startdate: 1_773_648_000, enddate: 1_773_651_600 },
+              { id: 2, category: 28, startdate: 1_773_648_000, enddate: 1_773_651_600 },
+            ],
+          },
+        });
+      }
+      return jsonResponse({ status: 0, body: { series: [] } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const events = await withingsProvider.fetchEvents?.(
+      "token",
+      1_773_600_000_000,
+      1_773_700_000_000,
+    );
+    expect(events?.map((e) => [e.externalId, e.type])).toEqual([["withings-workout-2", "yoga"]]);
+  });
 });
