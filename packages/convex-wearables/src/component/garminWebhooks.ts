@@ -26,7 +26,7 @@ import {
   normalizeBodyCompositionSummary,
   normalizeDaily,
   normalizeDailyRecoverySummary,
-  normalizeEpochDataPoints,
+  normalizeEpochBatchDataPoints,
   normalizeHealthSnapshotDataPoints,
   normalizeHrvDataPoints,
   normalizeHrvSummary,
@@ -38,6 +38,7 @@ import {
   normalizeSkinTemperatureDataPoints,
   normalizeSleep,
   normalizeSleepSummary,
+  normalizeStressBodyBatterySummary,
   normalizeStressDataPoints,
   normalizeUserMetricsDataPoints,
 } from "./providers/garmin";
@@ -202,14 +203,25 @@ export const processPushPayload = action({
     }
 
     if (payload.epochs?.length) {
+      const epochsByUser = new Map<string, NonNullable<GarminPushPayload["epochs"]>>();
       for (const epoch of payload.epochs) {
-        const connection = await resolveConnection(ctx, epoch.userId);
+        const list = epochsByUser.get(epoch.userId) ?? [];
+        list.push(epoch);
+        epochsByUser.set(epoch.userId, list);
+      }
+
+      for (const [providerUserId, userEpochs] of epochsByUser) {
+        const connection = await resolveConnection(ctx, providerUserId);
         if (!connection) continue;
 
         const dataSourceId = await resolveDataSource(ctx, connection);
         if (!dataSourceId) continue;
 
-        await storeNormalizedDataPoints(ctx, dataSourceId, normalizeEpochDataPoints(epoch));
+        await storeNormalizedDataPoints(
+          ctx,
+          dataSourceId,
+          normalizeEpochBatchDataPoints(userEpochs),
+        );
         addSignal(signalBuckets, "epochs", connection._id);
       }
     }
@@ -257,6 +269,12 @@ export const processPushPayload = action({
         if (!dataSourceId) continue;
 
         await storeNormalizedDataPoints(ctx, dataSourceId, normalizeStressDataPoints(stress));
+        const bodyBatterySummary = normalizeStressBodyBatterySummary(stress);
+        if (bodyBatterySummary) {
+          await upsertSummary(ctx, connection.userId, bodyBatterySummary, {
+            keepMaxBodyBattery: true,
+          });
+        }
         addSignal(signalBuckets, "stressDetails", connection._id);
       }
     }
@@ -437,6 +455,7 @@ export const processPushPayload = action({
 
     if (payload.userPermissionsChange?.length) {
       for (const change of payload.userPermissionsChange) {
+        if (!Array.isArray(change.permissions)) continue;
         const connection = await resolveConnection(ctx, change.userId);
         if (!connection) continue;
 
@@ -829,6 +848,7 @@ async function upsertSummary<T extends { date: string; category: string }>(
   ctx: Pick<ActionCtx, "runMutation">,
   userId: string,
   summary: T | null,
+  options?: { keepMaxBodyBattery?: boolean },
 ) {
   if (!summary) {
     return;
@@ -849,6 +869,7 @@ async function upsertSummary<T extends { date: string; category: string }>(
     provider: "garmin",
     date,
     category,
+    keepMaxBodyBattery: options?.keepMaxBodyBattery,
     ...metrics,
     source: "garmin",
   });

@@ -132,6 +132,7 @@ export const upsert = internalMutation({
     originalSourceName: v.optional(v.string()),
     date: v.string(),
     category: v.string(),
+    keepMaxBodyBattery: v.optional(v.boolean()),
     // All metric fields are optional — only provided fields are updated
     ...summaryMetricsValidator,
   },
@@ -146,6 +147,7 @@ export const upsert = internalMutation({
       originalSourceName,
       date,
       category,
+      keepMaxBodyBattery,
       ...metrics
     } = args;
 
@@ -171,6 +173,13 @@ export const upsert = internalMutation({
     }
 
     if (existing) {
+      if (
+        keepMaxBodyBattery &&
+        typeof definedFields.bodyBattery === "number" &&
+        typeof existing.bodyBattery === "number"
+      ) {
+        definedFields.bodyBattery = Math.max(existing.bodyBattery, definedFields.bodyBattery);
+      }
       await ctx.db.patch(existing._id, definedFields);
       await captureOutgoingEvent(ctx, {
         userId,

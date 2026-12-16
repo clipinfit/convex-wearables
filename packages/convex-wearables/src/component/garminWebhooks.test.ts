@@ -457,7 +457,7 @@ describe("garminWebhooks", () => {
     expect(recoverySummary).toMatchObject({
       restingHeartRate: 48,
       avgStressLevel: 30,
-      bodyBattery: 45,
+      bodyBattery: 75,
       hrvRmssd: 55,
       spo2Avg: 97,
     });
@@ -794,5 +794,97 @@ describe("garminBackfill", () => {
 
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/backfill/allDayRespiration?");
     expect(String(fetchMock.mock.calls[1]?.[0])).toContain("/backfill/moveIQActivities?");
+  });
+
+  it("merges Garmin epoch slots across activity types and preserves the day's highest body battery peak", async () => {
+    const t = createTest();
+
+    await t.run(async (ctx) => {
+      await ctx.db.insert("connections", {
+        userId: "user-merge",
+        provider: "garmin",
+        providerUserId: "garmin-merge-1",
+        accessToken: "garmin-token",
+        status: "active",
+      });
+    });
+
+    const slotStart = Math.floor(Date.parse("2026-03-16T08:00:00Z") / 1000);
+    await t.action(api.garminWebhooks.processPushPayload, {
+      garminClientId: "garmin-client",
+      payload: {
+        epochs: [
+          {
+            userId: "garmin-merge-1",
+            summaryId: "epoch-walk",
+            activityType: "WALKING",
+            startTimeInSeconds: slotStart,
+            durationInSeconds: 900,
+            steps: 300,
+            activeKilocalories: 18,
+            meanHeartRateInBeatsPerMinute: 96,
+          },
+          {
+            userId: "garmin-merge-1",
+            summaryId: "epoch-run",
+            activityType: "RUNNING",
+            startTimeInSeconds: slotStart,
+            durationInSeconds: 900,
+            steps: 700,
+            activeKilocalories: 52,
+            meanHeartRateInBeatsPerMinute: 144,
+          },
+        ],
+        stressDetails: [
+          {
+            userId: "garmin-merge-1",
+            summaryId: "stress-morning",
+            calendarDate: "2026-03-16",
+            startTimeInSeconds: slotStart,
+            bodyBatteryValues: { "0": 88, "180": 92 },
+          },
+        ],
+      },
+    });
+
+    // A later afternoon push with lower body battery must not reduce the day's highest peak.
+    await t.action(api.garminWebhooks.processPushPayload, {
+      garminClientId: "garmin-client",
+      payload: {
+        stressDetails: [
+          {
+            userId: "garmin-merge-1",
+            summaryId: "stress-afternoon",
+            calendarDate: "2026-03-16",
+            startTimeInSeconds: slotStart + 6 * 3600,
+            bodyBatteryValues: { "0": 54, "180": 48 },
+          },
+        ],
+      },
+    });
+
+    const result = await t.run(async (ctx) => {
+      const points = await ctx.db.query("dataPoints").collect();
+      const summaries = await ctx.db.query("dailySummaries").collect();
+      return { points, summaries };
+    });
+
+    const stepPoint = result.points.find(
+      (p) => p.seriesType === "steps" && p.recordedAt === slotStart * 1000,
+    );
+    const energyPoint = result.points.find(
+      (p) => p.seriesType === "energy" && p.recordedAt === slotStart * 1000,
+    );
+    const hrPoint = result.points.find(
+      (p) => p.seriesType === "heart_rate" && p.recordedAt === slotStart * 1000,
+    );
+    const recovery = result.summaries.find(
+      (s) => s.userId === "user-merge" && s.category === "recovery" && s.date === "2026-03-16",
+    );
+
+    expect(stepPoint?.value).toBe(1000);
+    expect(energyPoint?.value).toBe(70);
+    expect(hrPoint?.value).toBe(120);
+    expect(recovery?.bodyBattery).toBe(92);
   });
 });

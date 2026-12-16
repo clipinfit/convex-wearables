@@ -149,6 +149,8 @@ export interface GarminEpoch {
   summaryId: string;
   startTimeInSeconds: number;
   durationInSeconds: number;
+  activityType?: string;
+  activeTimeInSeconds?: number;
   steps?: number;
   distanceInMeters?: number;
   activeKilocalories?: number;
@@ -180,6 +182,7 @@ export interface GarminHrv {
 export interface GarminStressDetails {
   userId: string;
   summaryId?: string;
+  calendarDate?: string;
   startTimeInSeconds: number;
   stressLevelValues?: Record<string, number>;
   bodyBatteryValues?: Record<string, number>;
@@ -744,6 +747,91 @@ export function normalizeEpochDataPoints(epoch: GarminEpoch): NormalizedDataPoin
   return points;
 }
 
+/**
+ * Merge Garmin epoch entries that share the same 15-minute slot (`startTimeInSeconds`).
+ * Garmin emits one epoch per activity type within a slot; summing steps and active
+ * kilocalories preserves the full slot totals instead of overwriting earlier activity types.
+ */
+export function normalizeEpochBatchDataPoints(epochs: GarminEpoch[]): NormalizedDataPoint[] {
+  const bySlot = new Map<
+    number,
+    {
+      summaryIds: string[];
+      stepsSum: number;
+      hasSteps: boolean;
+      energySum: number;
+      hasEnergy: boolean;
+      hrValues: number[];
+    }
+  >();
+
+  for (const epoch of epochs) {
+    if (!Number.isFinite(epoch.startTimeInSeconds)) continue;
+    let slot = bySlot.get(epoch.startTimeInSeconds);
+    if (!slot) {
+      slot = {
+        summaryIds: [],
+        stepsSum: 0,
+        hasSteps: false,
+        energySum: 0,
+        hasEnergy: false,
+        hrValues: [],
+      };
+      bySlot.set(epoch.startTimeInSeconds, slot);
+    }
+    if (epoch.summaryId) slot.summaryIds.push(epoch.summaryId);
+    if (epoch.steps != null && Number.isFinite(epoch.steps)) {
+      slot.stepsSum += epoch.steps;
+      slot.hasSteps = true;
+    }
+    if (epoch.activeKilocalories != null && Number.isFinite(epoch.activeKilocalories)) {
+      slot.energySum += epoch.activeKilocalories;
+      slot.hasEnergy = true;
+    }
+    if (
+      epoch.meanHeartRateInBeatsPerMinute != null &&
+      Number.isFinite(epoch.meanHeartRateInBeatsPerMinute)
+    ) {
+      slot.hrValues.push(epoch.meanHeartRateInBeatsPerMinute);
+    }
+  }
+
+  const points: NormalizedDataPoint[] = [];
+  for (const [startSec, slot] of bySlot) {
+    const recordedAt = startSec * 1000;
+    const baseId = slot.summaryIds.length === 1 ? slot.summaryIds[0] : `garmin-epoch-${startSec}`;
+    if (slot.hrValues.length > 0) {
+      const avgHr =
+        Math.round((slot.hrValues.reduce((sum, val) => sum + val, 0) / slot.hrValues.length) * 10) /
+        10;
+      points.push({
+        seriesType: "heart_rate",
+        recordedAt,
+        value: avgHr,
+        externalId: `${baseId}:heart_rate`,
+      });
+    }
+    if (slot.hasSteps) {
+      points.push({
+        seriesType: "steps",
+        recordedAt,
+        value: slot.stepsSum,
+        externalId: `${baseId}:steps`,
+      });
+    }
+    if (slot.hasEnergy) {
+      points.push({
+        seriesType: "energy",
+        recordedAt,
+        value: slot.energySum,
+        externalId: `${baseId}:energy`,
+      });
+    }
+  }
+
+  return points;
+}
+
 export function normalizeBodyCompositionDataPoints(
   bodyComp: GarminBodyComp,
 ): NormalizedDataPoint[] {
@@ -857,6 +945,25 @@ export function normalizeStressDataPoints(stress: GarminStressDetails): Normaliz
       stress.summaryId ? `${stress.summaryId}:body_battery` : undefined,
     ),
   ];
+}
+
+export function normalizeStressBodyBatterySummary(
+  stress: GarminStressDetails,
+): NormalizedDailySummary | null {
+  if (!stress.startTimeInSeconds || !stress.bodyBatteryValues) {
+    return null;
+  }
+  const values = Object.values(stress.bodyBatteryValues).filter(
+    (value): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0,
+  );
+  if (values.length === 0) {
+    return null;
+  }
+  return {
+    date: isoDateFromCalendarDate(stress.calendarDate, stress.startTimeInSeconds * 1000),
+    category: "recovery",
+    bodyBattery: Math.max(...values),
+  };
 }
 
 export function normalizeRespirationDataPoints(

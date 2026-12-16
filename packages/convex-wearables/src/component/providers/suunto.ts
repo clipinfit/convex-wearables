@@ -153,7 +153,13 @@ function toDateString(value: number | string): string | undefined {
 function parseTimestamp(value: number | string | undefined | null): number | undefined {
   if (typeof value === "number") return value;
   if (!value) return undefined;
-  const parsed = Date.parse(value);
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const normalized =
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(trimmed) && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)
+      ? `${trimmed}Z`
+      : trimmed;
+  const parsed = Date.parse(normalized);
   return Number.isNaN(parsed) ? undefined : parsed;
 }
 
@@ -252,35 +258,64 @@ export function normalizeSuuntoSleep(raw: any): NormalizedEvent | null {
   const entry = raw.entryData ?? {};
   const startTime = parseTimestamp(entry.BedtimeStart);
   const endTime = parseTimestamp(entry.BedtimeEnd);
-  const durationSeconds = Number(entry.Duration ?? 0);
+  const durationSeconds =
+    entry.Duration != null && Number.isFinite(Number(entry.Duration))
+      ? Number(entry.Duration)
+      : startTime && endTime && endTime > startTime
+        ? Math.round((endTime - startTime) / 1000)
+        : 0;
   if (!startTime || !endTime) return null;
 
-  const deepSeconds = Number(entry.DeepSleepDuration ?? 0);
-  const lightSeconds = Number(entry.LightSleepDuration ?? 0);
-  const remSeconds = Number(entry.REMSleepDuration ?? 0);
-  const awakeSeconds = Math.max(0, durationSeconds - deepSeconds - lightSeconds - remSeconds);
-  const totalSleepMinutes = Math.floor((deepSeconds + lightSeconds + remSeconds) / 60);
-  const timeInBedMinutes = Math.floor(durationSeconds / 60);
+  const parseOptionalSeconds = (val: unknown): number | undefined => {
+    if (val == null) return undefined;
+    const num = Number(val);
+    return Number.isFinite(num) && num >= 0 ? num : undefined;
+  };
+
+  const deepSeconds = parseOptionalSeconds(entry.DeepSleepDuration);
+  const lightSeconds = parseOptionalSeconds(entry.LightSleepDuration);
+  const remSeconds = parseOptionalSeconds(entry.REMSleepDuration);
+  const explicitAwakeSeconds =
+    parseOptionalSeconds(entry.AwakeDuration) ?? parseOptionalSeconds(entry.TimeAwake);
+  const hasAnyStage =
+    deepSeconds !== undefined || lightSeconds !== undefined || remSeconds !== undefined;
+
+  const stageSumSeconds = hasAnyStage
+    ? (deepSeconds ?? 0) + (lightSeconds ?? 0) + (remSeconds ?? 0)
+    : undefined;
+  const awakeSeconds =
+    explicitAwakeSeconds !== undefined
+      ? explicitAwakeSeconds
+      : stageSumSeconds !== undefined && durationSeconds > 0
+        ? Math.max(0, durationSeconds - stageSumSeconds)
+        : undefined;
+  const totalSleepMinutes =
+    stageSumSeconds !== undefined
+      ? Math.floor(stageSumSeconds / 60)
+      : durationSeconds > 0
+        ? Math.floor(Math.max(0, durationSeconds - (awakeSeconds ?? 0)) / 60)
+        : undefined;
+  const timeInBedMinutes = durationSeconds > 0 ? Math.floor(durationSeconds / 60) : undefined;
 
   return {
     category: "sleep",
     type: "sleep_session",
     sourceName: "Suunto",
     source: "suunto",
-    durationSeconds,
+    durationSeconds: durationSeconds || undefined,
     startDatetime: startTime,
     endDatetime: endTime,
     externalId: entry.SleepId != null ? `suunto-sleep-${entry.SleepId}` : undefined,
     sleepTotalDurationMinutes: totalSleepMinutes,
     sleepTimeInBedMinutes: timeInBedMinutes,
-    sleepDeepMinutes: Math.floor(deepSeconds / 60),
-    sleepLightMinutes: Math.floor(lightSeconds / 60),
-    sleepRemMinutes: Math.floor(remSeconds / 60),
-    sleepAwakeMinutes: Math.floor(awakeSeconds / 60),
+    sleepDeepMinutes: deepSeconds !== undefined ? Math.floor(deepSeconds / 60) : undefined,
+    sleepLightMinutes: lightSeconds !== undefined ? Math.floor(lightSeconds / 60) : undefined,
+    sleepRemMinutes: remSeconds !== undefined ? Math.floor(remSeconds / 60) : undefined,
+    sleepAwakeMinutes: awakeSeconds !== undefined ? Math.floor(awakeSeconds / 60) : undefined,
     sleepEfficiencyScore: entry.SleepQualityScore,
     heartRateAvg: Number.isFinite(entry.HRAvg) ? Number(entry.HRAvg) : undefined,
     heartRateMin: Number.isFinite(entry.HRMin) ? Number(entry.HRMin) : undefined,
-    isNap: Boolean(entry.IsNap),
+    isNap: entry.IsNap != null ? Boolean(entry.IsNap) : undefined,
   };
 }
 

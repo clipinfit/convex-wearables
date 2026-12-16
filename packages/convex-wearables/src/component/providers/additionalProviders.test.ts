@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { polarProvider } from "./polar";
-import { suuntoOAuthConfig, suuntoProvider } from "./suunto";
+import { normalizePolarExercise, polarProvider } from "./polar";
+import { normalizeSuuntoSleep, suuntoOAuthConfig, suuntoProvider } from "./suunto";
 import { whoopProvider } from "./whoop";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -93,6 +93,37 @@ describe("polarProvider", () => {
     const requestUrl = new URL(String(fetchMock.mock.calls[0][0]));
     expect(requestUrl.pathname).toBe("/v3/exercises");
     expect(requestUrl.search).toBe("");
+  });
+
+  it("converts naive Polar local start_time to UTC by subtracting start_time_utc_offset", () => {
+    const east = normalizePolarExercise({
+      id: "ex-east",
+      sport: "RUNNING",
+      start_time: "2026-03-15T10:00:00",
+      start_time_utc_offset: 120,
+      duration: "PT30M",
+    });
+    expect(east.startDatetime).toBe(Date.parse("2026-03-15T08:00:00Z"));
+    expect(east.endDatetime).toBe(Date.parse("2026-03-15T08:30:00Z"));
+
+    const west = normalizePolarExercise({
+      id: "ex-west",
+      sport: "RUNNING",
+      start_time: "2026-03-15T10:00:00",
+      start_time_utc_offset: -300,
+      duration: "PT1H",
+    });
+    expect(west.startDatetime).toBe(Date.parse("2026-03-15T15:00:00Z"));
+    expect(west.endDatetime).toBe(Date.parse("2026-03-15T16:00:00Z"));
+
+    const explicitUtc = normalizePolarExercise({
+      id: "ex-utc",
+      sport: "RUNNING",
+      start_time: "2026-03-15T10:00:00Z",
+      start_time_utc_offset: 60,
+      duration: "PT15M",
+    });
+    expect(explicitUtc.startDatetime).toBe(Date.parse("2026-03-15T10:00:00Z"));
   });
 
   it("registers the Polar member after connect", async () => {
@@ -397,5 +428,26 @@ describe("suuntoProvider", () => {
     expect(firstHeaders).toMatchObject({
       "Ocp-Apim-Subscription-Key": "sub-key",
     });
+  });
+
+  it("keeps unreported Suunto sleep stages undefined instead of zero and parses naive timestamps as UTC", () => {
+    const sleep = normalizeSuuntoSleep({
+      entryData: {
+        BedtimeStart: "2026-03-15T23:00:00",
+        BedtimeEnd: "2026-03-16T07:00:00",
+        Duration: 28800,
+        SleepId: 99,
+      },
+    });
+    expect(sleep).toMatchObject({
+      startDatetime: Date.parse("2026-03-15T23:00:00Z"),
+      endDatetime: Date.parse("2026-03-16T07:00:00Z"),
+      sleepTimeInBedMinutes: 480,
+      sleepTotalDurationMinutes: 480,
+    });
+    expect(sleep?.sleepDeepMinutes).toBeUndefined();
+    expect(sleep?.sleepLightMinutes).toBeUndefined();
+    expect(sleep?.sleepRemMinutes).toBeUndefined();
+    expect(sleep?.sleepAwakeMinutes).toBeUndefined();
   });
 });

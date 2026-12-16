@@ -129,11 +129,18 @@ function parsePolarDuration(duration: string): number {
   return Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
 }
 
+function parsePolarStartTime(startTime: string, utcOffsetMinutes: number): number {
+  const trimmed = startTime.trim();
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)) {
+    return Date.parse(trimmed);
+  }
+  const offsetMs = Number.isFinite(utcOffsetMinutes) ? utcOffsetMinutes * 60_000 : 0;
+  return Date.parse(`${trimmed}Z`) - offsetMs;
+}
+
 export function normalizePolarExercise(exercise: PolarExercise): NormalizedEvent {
   const durationSeconds = parsePolarDuration(exercise.duration);
-  const baseStart = Date.parse(exercise.start_time);
-  const offsetMs = exercise.start_time_utc_offset * 60_000;
-  const startDatetime = baseStart + offsetMs;
+  const startDatetime = parsePolarStartTime(exercise.start_time, exercise.start_time_utc_offset);
   const endDatetime = startDatetime + durationSeconds * 1000;
 
   const heartRateAvg = exercise.heart_rate?.average ?? undefined;
