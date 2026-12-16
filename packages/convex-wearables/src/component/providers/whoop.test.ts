@@ -27,6 +27,7 @@ describe("WHOOP API contract", () => {
       "/developer/v2/activity/sleep",
       "/developer/v2/recovery",
       "/developer/v2/user/measurement/body",
+      "/developer/v2/cycle",
     ]);
   });
 

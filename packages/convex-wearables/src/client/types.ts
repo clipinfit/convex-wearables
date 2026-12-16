@@ -1100,7 +1100,36 @@ export interface BackfillJob {
 }
 
 // ---------------------------------------------------------------------------
-// Series type definitions — all 48 pre-defined metric types
+// Device types
+// ---------------------------------------------------------------------------
+
+export const DEVICE_TYPES = [
+  "watch",
+  "band",
+  "phone",
+  "scale",
+  "ring",
+  "tablet",
+  "chest_strap",
+  "hr_sensor",
+  "headphones",
+  "head_mounted",
+  "glasses",
+  "smart_display",
+  "bp_monitor",
+  "glucose_meter",
+  "thermometer",
+  "sleep_monitor",
+  "bike_computer",
+  "fitness_machine",
+  "other",
+  "unknown",
+] as const;
+
+export type DeviceType = (typeof DEVICE_TYPES)[number];
+
+// ---------------------------------------------------------------------------
+// Series type definitions — all 109 pre-defined metric types
 // ---------------------------------------------------------------------------
 
 export const SERIES_TYPES = {
@@ -1110,6 +1139,7 @@ export const SERIES_TYPES = {
   heart_rate_variability_sdnn: { id: 3, unit: "ms" },
   heart_rate_recovery_one_minute: { id: 4, unit: "bpm" },
   walking_heart_rate_average: { id: 5, unit: "bpm" },
+  walking_heart_rate: { id: 8, unit: "bpm" },
   recovery_score: { id: 6, unit: "score" },
   heart_rate_variability_rmssd: { id: 7, unit: "ms" },
 
@@ -1120,6 +1150,7 @@ export const SERIES_TYPES = {
   blood_pressure_diastolic: { id: 23, unit: "mmHg" },
   respiratory_rate: { id: 24, unit: "brpm" },
   sleeping_breathing_disturbances: { id: 25, unit: "count" },
+  breathing_disturbance_index: { id: 31, unit: "index" },
   blood_alcohol_content: { id: 26, unit: "mg_dl" },
   peripheral_perfusion_index: { id: 27, unit: "score" },
   forced_vital_capacity: { id: 28, unit: "liters" },
@@ -1133,29 +1164,40 @@ export const SERIES_TYPES = {
   body_mass_index: { id: 43, unit: "kg_m2" },
   lean_body_mass: { id: 44, unit: "kg" },
   body_temperature: { id: 45, unit: "celsius" },
+  basal_body_temperature: { id: 50, unit: "celsius" },
   skin_temperature: { id: 46, unit: "celsius" },
+  skin_temperature_deviation: { id: 51, unit: "celsius" },
+  skin_temperature_trend_deviation: { id: 52, unit: "celsius" },
   waist_circumference: { id: 47, unit: "cm" },
+  hip_circumference: { id: 53, unit: "cm" },
   body_fat_mass: { id: 48, unit: "kg" },
   skeletal_muscle_mass: { id: 49, unit: "kg" },
+  bone_mass: { id: 54, unit: "kg" },
+  body_water_mass: { id: 55, unit: "kg" },
+  body_water_percentage: { id: 56, unit: "percent" },
 
   // Fitness
   vo2_max: { id: 60, unit: "ml_kg_min" },
   six_minute_walk_test_distance: { id: 61, unit: "meters" },
+  cardiovascular_age: { id: 62, unit: "years" },
 
   // Activity — Basic
   steps: { id: 80, unit: "count" },
   energy: { id: 81, unit: "kcal" },
+  active_energy: { id: 91, unit: "kcal" },
   basal_energy: { id: 82, unit: "kcal" },
+  total_energy: { id: 92, unit: "kcal" },
   total_calories: { id: 88, unit: "kcal" },
   active_calories: { id: 89, unit: "kcal" },
   stand_time: { id: 83, unit: "minutes" },
   exercise_time: { id: 84, unit: "minutes" },
+  active_time: { id: 93, unit: "minutes" },
   physical_effort: { id: 85, unit: "score" },
   flights_climbed: { id: 86, unit: "count" },
   floors_climbed: { id: 90, unit: "count" },
   average_met: { id: 87, unit: "met" },
 
-  // Activity — Distance
+  // Activity — Distance & Location
   distance: { id: 99, unit: "meters" },
   distance_walking_running: { id: 100, unit: "meters" },
   distance_cycling: { id: 101, unit: "meters" },
@@ -1163,6 +1205,9 @@ export const SERIES_TYPES = {
   distance_downhill_snow_sports: { id: 103, unit: "meters" },
   distance_other: { id: 104, unit: "meters" },
   elevation_gain: { id: 105, unit: "meters" },
+  elevation: { id: 106, unit: "meters" },
+  latitude: { id: 107, unit: "degrees" },
+  longitude: { id: 108, unit: "degrees" },
 
   // Activity — Walking
   walking_step_length: { id: 120, unit: "cm" },
@@ -1179,6 +1224,8 @@ export const SERIES_TYPES = {
   running_vertical_oscillation: { id: 142, unit: "cm" },
   running_ground_contact_time: { id: 143, unit: "ms" },
   running_stride_length: { id: 144, unit: "cm" },
+  running_stance_time_balance: { id: 145, unit: "percent" },
+  running_vertical_ratio: { id: 146, unit: "percent" },
 
   // Activity — Swimming
   swimming_stroke_count: { id: 160, unit: "count" },
@@ -1201,12 +1248,15 @@ export const SERIES_TYPES = {
   inhaler_usage: { id: 206, unit: "count" },
   weather_temperature: { id: 207, unit: "celsius" },
   weather_humidity: { id: 208, unit: "percent" },
+  air_temperature: { id: 209, unit: "celsius" },
 
-  // Garmin-Specific
+  // Provider-Specific
   garmin_stress_level: { id: 220, unit: "score" },
   garmin_skin_temperature: { id: 221, unit: "celsius" },
   garmin_fitness_age: { id: 222, unit: "years" },
   garmin_body_battery: { id: 223, unit: "percent" },
+  withings_metabolic_age: { id: 224, unit: "years" },
+  withings_pulse_wave_velocity: { id: 225, unit: "m_per_s" },
 
   // Other
   electrodermal_activity: { id: 500, unit: "count" },

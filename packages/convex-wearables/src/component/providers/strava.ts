@@ -4,6 +4,7 @@
  * Fetches activities from Strava API and normalizes them to our event format.
  */
 
+import type { WorkoutSegmentInput } from "../../client/types";
 import { makeAuthenticatedRequest, makeDeregistrationRequest } from "./oauth";
 import type {
   NormalizedEvent,
@@ -57,6 +58,33 @@ interface StravaActivity {
   kilojoules?: number;
   calories?: number;
   device_name?: string;
+  manual?: boolean;
+  laps?: StravaLap[];
+  splits_metric?: StravaSplit[];
+}
+
+export interface StravaLap {
+  id?: number;
+  lap_index?: number;
+  start_date?: string;
+  elapsed_time?: number;
+  moving_time?: number;
+  distance?: number;
+  average_speed?: number;
+  max_speed?: number;
+  average_heartrate?: number;
+  max_heartrate?: number;
+  average_watts?: number;
+  average_cadence?: number;
+}
+
+export interface StravaSplit {
+  split?: number;
+  elapsed_time?: number;
+  moving_time?: number;
+  distance?: number;
+  average_speed?: number;
+  average_heartrate?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -94,6 +122,7 @@ const WORKOUT_TYPE_MAP: Record<string, string> = {
   Yoga: "yoga",
   Pilates: "pilates",
   Crossfit: "cardio_training",
+  HybridRacing: "cardio_training",
   Elliptical: "elliptical",
   StairStepper: "stair_climbing",
   HighIntensityIntervalTraining: "cardio_training",
@@ -215,6 +244,69 @@ export async function fetchStravaWorkouts(
  */
 export function normalizeStravaActivity(activityJson: StravaActivity): NormalizedEvent {
   return normalizeActivity(activityJson);
+}
+
+/**
+ * Normalize Strava laps and metric (1 km) splits into provider-neutral workout segments.
+ */
+export function normalizeStravaActivitySegments(
+  activity: Pick<StravaActivity, "laps" | "splits_metric">,
+): WorkoutSegmentInput[] {
+  const segments: WorkoutSegmentInput[] = [];
+
+  const laps = activity.laps ?? [];
+  for (let i = 0; i < laps.length; i += 1) {
+    const lap = laps[i];
+    const startMs = lap.start_date ? Date.parse(lap.start_date) : Number.NaN;
+    segments.push({
+      kind: "lap",
+      index: lap.lap_index ?? i + 1,
+      startDatetime: Number.isNaN(startMs) ? undefined : startMs,
+      elapsedSeconds: lap.elapsed_time,
+      timerSeconds: lap.moving_time,
+      distanceMeters: lap.distance,
+      averageHeartRate: lap.average_heartrate,
+      maxHeartRate: lap.max_heartrate,
+      averageSpeed: lap.average_speed,
+      maxSpeed: lap.max_speed,
+      averagePower: lap.average_watts,
+      averageCadence: lap.average_cadence,
+    });
+  }
+
+  const splits = activity.splits_metric ?? [];
+  for (let i = 0; i < splits.length; i += 1) {
+    const split = splits[i];
+    segments.push({
+      kind: "split",
+      index: split.split ?? i + 1,
+      elapsedSeconds: split.elapsed_time,
+      timerSeconds: split.moving_time,
+      distanceMeters: split.distance,
+      averageHeartRate: split.average_heartrate,
+      averageSpeed: split.average_speed,
+    });
+  }
+
+  return segments;
+}
+
+/**
+ * Fetch detailed Strava activity laps/splits. Skips manual activities that have no device streams.
+ */
+export async function fetchStravaActivitySegments(
+  accessToken: string,
+  activityId: string | number,
+): Promise<WorkoutSegmentInput[]> {
+  const detail = await makeAuthenticatedRequest<StravaActivity>(
+    API_BASE,
+    `/activities/${encodeURIComponent(String(activityId))}`,
+    accessToken,
+  );
+  if (detail.manual) {
+    return [];
+  }
+  return normalizeStravaActivitySegments(detail);
 }
 
 // ---------------------------------------------------------------------------

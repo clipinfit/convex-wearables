@@ -1,7 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { normalizePolarExercise, polarProvider } from "./polar";
-import { normalizeSuuntoSleep, suuntoOAuthConfig, suuntoProvider } from "./suunto";
-import { whoopProvider } from "./whoop";
+import {
+  normalizePolarActivityDataPoints,
+  normalizePolarContinuousHeartRate,
+  normalizePolarExercise,
+  normalizePolarNightlyRechargeDataPoints,
+  normalizePolarSleep,
+  polarProvider,
+} from "./polar";
+import {
+  normalizeSuuntoSleep,
+  normalizeSuuntoSleepDataPoints,
+  suuntoOAuthConfig,
+  suuntoProvider,
+} from "./suunto";
+import { normalizeWhoopCycleDataPoints, normalizeWhoopCycleSummary, whoopProvider } from "./whoop";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -449,5 +461,93 @@ describe("suuntoProvider", () => {
     expect(sleep?.sleepLightMinutes).toBeUndefined();
     expect(sleep?.sleepRemMinutes).toBeUndefined();
     expect(sleep?.sleepAwakeMinutes).toBeUndefined();
+  });
+
+  it("extracts Polar sleep with deduped hypnogram, Nightly Recharge, continuous HR, and activity", () => {
+    const sleep = normalizePolarSleep({
+      date: "2026-03-16",
+      sleep_start_time: "2026-03-15T23:00:00Z",
+      sleep_end_time: "2026-03-16T07:00:00Z",
+      light_sleep: 14400,
+      deep_sleep: 7200,
+      rem_sleep: 5400,
+      total_interruption_duration: 1800,
+      hypnogram: {
+        "23:00": 3,
+        "23:30": 3,
+        "00:00": 4,
+      },
+    });
+    expect(sleep).toMatchObject({
+      category: "sleep",
+      externalId: "polar-sleep-2026-03-16",
+      sleepTotalDurationMinutes: 450,
+      sleepEfficiencyScore: 94,
+    });
+    // Consecutive duplicate stage 3 ("light") should merge into a single interval.
+    expect(sleep?.sleepStages).toHaveLength(2);
+    expect(sleep?.sleepStages?.[0]?.stage).toBe("light");
+    expect(sleep?.sleepStages?.[1]?.stage).toBe("deep");
+
+    const rechargePoints = normalizePolarNightlyRechargeDataPoints({
+      date: "2026-03-16",
+      heart_rate_variability_avg: 62,
+      breathing_rate_avg: 14.2,
+      heart_rate_avg: 49,
+    });
+    expect(rechargePoints.map((p) => p.seriesType)).toEqual([
+      "heart_rate_variability_rmssd",
+      "respiratory_rate",
+      "resting_heart_rate",
+    ]);
+
+    const chrPoints = normalizePolarContinuousHeartRate({
+      date: "2026-03-16",
+      heart_rate_samples: [{ sample_time: "08:05:00", heart_rate: 72 }],
+    });
+    expect(chrPoints[0]).toMatchObject({ seriesType: "heart_rate", value: 72 });
+
+    const actPoints = normalizePolarActivityDataPoints({
+      date: "2026-03-16",
+      active_steps: 9400,
+      active_calories: 520,
+      distance_from_steps: 7100,
+    });
+    expect(actPoints.map((p) => p.seriesType)).toEqual(["steps", "active_energy", "distance"]);
+  });
+
+  it("extracts WHOOP cycle steps/calories with local day anchoring and Suunto sleep SpO2/HRV", () => {
+    const cycle = {
+      id: 501,
+      start: "2026-03-16T02:00:00Z",
+      timezone_offset: "-05:00",
+      score_state: "SCORED",
+      score: { step_count: 8765, kilojoule: 4184, average_heart_rate: 68, max_heart_rate: 162 },
+    };
+    expect(normalizeWhoopCycleDataPoints(cycle)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ seriesType: "steps", value: 8765 }),
+        expect.objectContaining({ seriesType: "active_energy", value: 1000 }),
+      ]),
+    );
+    expect(normalizeWhoopCycleSummary(cycle)).toMatchObject({
+      date: "2026-03-15",
+      category: "activity",
+      totalSteps: 8765,
+      activeCalories: 1000,
+    });
+
+    const suuntoSleepPts = normalizeSuuntoSleepDataPoints({
+      entryData: {
+        SleepId: 88,
+        BedtimeEnd: "2026-03-16T06:30:00Z",
+        Spo2Max: 0.99,
+        AvgHRV: 58,
+      },
+    });
+    expect(suuntoSleepPts).toEqual([
+      expect.objectContaining({ seriesType: "oxygen_saturation", value: 99 }),
+      expect.objectContaining({ seriesType: "heart_rate_variability_rmssd", value: 58 }),
+    ]);
   });
 });

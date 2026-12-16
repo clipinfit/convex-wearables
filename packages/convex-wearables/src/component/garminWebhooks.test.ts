@@ -272,6 +272,8 @@ describe("garminWebhooks", () => {
             bodyFatInPercent: 18.5,
             bodyMassIndex: 22.5,
             muscleMassInGrams: 32000,
+            boneMassInGrams: 3100,
+            bodyWaterInPercent: 58.4,
           },
         ],
         hrv: [
@@ -350,6 +352,7 @@ describe("garminWebhooks", () => {
             summaryId: "skin-1",
             startTimeInSeconds: midday,
             skinTemperature: 33.2,
+            avgDeviation: 0.4,
           },
         ],
         healthSnapshot: [

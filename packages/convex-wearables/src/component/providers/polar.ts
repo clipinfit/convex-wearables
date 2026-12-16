@@ -4,6 +4,8 @@
 
 import { makeAuthenticatedRequest, makeDeregistrationRequest } from "./oauth";
 import type {
+  NormalizedDailySummary,
+  NormalizedDataPoint,
   NormalizedEvent,
   OAuthProviderConfig,
   ProviderAdapter,
@@ -223,6 +225,431 @@ export async function fetchPolarExerciseById(
   return normalizePolarExercise(exercise);
 }
 
+export type PolarSleep = {
+  date: string;
+  sleep_start_time: string;
+  sleep_end_time: string;
+  device_id?: string;
+  continuity?: number;
+  light_sleep?: number;
+  deep_sleep?: number;
+  rem_sleep?: number;
+  unrecognized_sleep_stage?: number;
+  total_interruption_duration?: number;
+  sleep_score?: number;
+  hypnogram?: Record<string, number>;
+};
+
+export type PolarNightlyRecharge = {
+  date: string;
+  heart_rate_avg?: number;
+  beat_to_beat_avg?: number;
+  heart_rate_variability_avg?: number;
+  breathing_rate_avg?: number;
+  ans_charge?: number;
+  nightly_recharge_status?: number;
+};
+
+export type PolarActivity = {
+  date?: string;
+  start_time?: string;
+  active_steps?: number;
+  steps?: number;
+  calories?: number;
+  active_calories?: number;
+  distance_from_steps?: number;
+  active_duration?: string;
+};
+
+export type PolarContinuousHeartRate = {
+  date: string;
+  heart_rate_samples?: Array<{
+    sample_time: string;
+    heart_rate: number;
+  }>;
+};
+
+function mapPolarHypnogramStage(code: number): "deep" | "light" | "rem" | "awake" | null {
+  // Polar AccessLink hypnogram codes: 1=wake, 2=REM, 3=light, 4=deep
+  switch (code) {
+    case 1:
+      return "awake";
+    case 2:
+      return "rem";
+    case 3:
+      return "light";
+    case 4:
+      return "deep";
+    default:
+      return null;
+  }
+}
+
+export function normalizePolarSleep(sleep: PolarSleep): NormalizedEvent | null {
+  const startDatetime = Date.parse(sleep.sleep_start_time);
+  const endDatetime = Date.parse(sleep.sleep_end_time);
+  if (Number.isNaN(startDatetime) || Number.isNaN(endDatetime) || endDatetime <= startDatetime) {
+    return null;
+  }
+
+  const durationSeconds = Math.round((endDatetime - startDatetime) / 1000);
+  const lightSec = sleep.light_sleep;
+  const deepSec = sleep.deep_sleep;
+  const remSec = sleep.rem_sleep;
+  const awakeSec = sleep.total_interruption_duration;
+  const hasStages = lightSec != null || deepSec != null || remSec != null;
+  const asleepSec = hasStages
+    ? (lightSec ?? 0) + (deepSec ?? 0) + (remSec ?? 0)
+    : Math.max(0, durationSeconds - (awakeSec ?? 0));
+  const timeInBedMin = Math.floor(durationSeconds / 60);
+  const asleepMin = Math.floor(asleepSec / 60);
+  const derivedEfficiency =
+    sleep.sleep_score ??
+    (durationSeconds > 0
+      ? Math.min(100, Math.round((asleepSec / durationSeconds) * 100))
+      : undefined);
+
+  // Deduplicate repeated consecutive hypnogram intervals.
+  let sleepStages: Array<{ stage: string; startTime: number; endTime: number }> | undefined;
+  if (sleep.hypnogram && Object.keys(sleep.hypnogram).length > 0) {
+    const startDayPrefix = sleep.sleep_start_time.slice(0, 10);
+    const parsedEntries = Object.entries(sleep.hypnogram)
+      .map(([hhmm, code]) => {
+        const stage = mapPolarHypnogramStage(code);
+        if (!stage) return null;
+        let ts = Date.parse(`${startDayPrefix}T${hhmm}:00Z`);
+        if (Number.isNaN(ts)) return null;
+        if (ts < startDatetime - 6 * 3600_000) {
+          ts += 24 * 3600_000;
+        }
+        return { ts, stage };
+      })
+      .filter(
+        (entry): entry is { ts: number; stage: "deep" | "light" | "rem" | "awake" } =>
+          entry !== null,
+      )
+      .sort((a, b) => a.ts - b.ts);
+
+    const merged: Array<{ stage: string; startTime: number; endTime: number }> = [];
+    for (let i = 0; i < parsedEntries.length; i += 1) {
+      const current = parsedEntries[i];
+      const nextTs = i + 1 < parsedEntries.length ? parsedEntries[i + 1].ts : endDatetime;
+      if (nextTs <= current.ts) continue;
+      const prev = merged[merged.length - 1];
+      if (prev && prev.stage === current.stage && prev.endTime === current.ts) {
+        prev.endTime = nextTs;
+      } else {
+        merged.push({ stage: current.stage, startTime: current.ts, endTime: nextTs });
+      }
+    }
+    if (merged.length > 0) {
+      sleepStages = merged;
+    }
+  }
+
+  return {
+    category: "sleep",
+    type: "sleep_session",
+    sourceName: sleep.device_id ?? "Polar",
+    deviceModel: sleep.device_id,
+    source: "polar",
+    durationSeconds,
+    startDatetime,
+    endDatetime,
+    externalId: `polar-sleep-${sleep.date}`,
+    sleepTotalDurationMinutes: asleepMin,
+    sleepTimeInBedMinutes: timeInBedMin,
+    sleepEfficiencyScore: derivedEfficiency,
+    sleepDeepMinutes: deepSec != null ? Math.floor(deepSec / 60) : undefined,
+    sleepLightMinutes: lightSec != null ? Math.floor(lightSec / 60) : undefined,
+    sleepRemMinutes: remSec != null ? Math.floor(remSec / 60) : undefined,
+    sleepAwakeMinutes: awakeSec != null ? Math.floor(awakeSec / 60) : undefined,
+    sleepStages,
+  };
+}
+
+export function normalizePolarNightlyRechargeDataPoints(
+  recharge: PolarNightlyRecharge,
+): NormalizedDataPoint[] {
+  const recordedAt = Date.parse(`${recharge.date}T00:00:00Z`);
+  if (Number.isNaN(recordedAt)) return [];
+  const points: NormalizedDataPoint[] = [];
+
+  if (recharge.heart_rate_variability_avg != null) {
+    points.push({
+      seriesType: "heart_rate_variability_rmssd",
+      recordedAt,
+      value: recharge.heart_rate_variability_avg,
+      externalId: `polar-nr-${recharge.date}:hrv`,
+      source: "polar",
+    });
+  }
+  if (recharge.breathing_rate_avg != null) {
+    points.push({
+      seriesType: "respiratory_rate",
+      recordedAt,
+      value: recharge.breathing_rate_avg,
+      externalId: `polar-nr-${recharge.date}:breathing_rate`,
+      source: "polar",
+    });
+  }
+  if (recharge.heart_rate_avg != null) {
+    points.push({
+      seriesType: "resting_heart_rate",
+      recordedAt,
+      value: recharge.heart_rate_avg,
+      externalId: `polar-nr-${recharge.date}:rhr`,
+      source: "polar",
+    });
+  }
+  return points;
+}
+
+export function normalizePolarContinuousHeartRate(
+  record: PolarContinuousHeartRate,
+): NormalizedDataPoint[] {
+  const points: NormalizedDataPoint[] = [];
+  for (const sample of record.heart_rate_samples ?? []) {
+    if (!Number.isFinite(sample.heart_rate)) continue;
+    const recordedAt = Date.parse(`${record.date}T${sample.sample_time}Z`);
+    if (Number.isNaN(recordedAt)) continue;
+    points.push({
+      seriesType: "heart_rate",
+      recordedAt,
+      value: sample.heart_rate,
+      externalId: `polar-chr-${record.date}-${sample.sample_time}`,
+      source: "polar",
+    });
+  }
+  return points;
+}
+
+export function normalizePolarActivityDataPoints(activity: PolarActivity): NormalizedDataPoint[] {
+  const dateStr = activity.date ?? activity.start_time?.slice(0, 10);
+  if (!dateStr) return [];
+  const recordedAt = activity.start_time
+    ? Date.parse(activity.start_time)
+    : Date.parse(`${dateStr}T00:00:00Z`);
+  if (Number.isNaN(recordedAt)) return [];
+
+  const points: NormalizedDataPoint[] = [];
+  const steps = activity.active_steps ?? activity.steps;
+  if (steps != null) {
+    points.push({
+      seriesType: "steps",
+      recordedAt,
+      value: steps,
+      externalId: `polar-activity-${dateStr}:steps`,
+      source: "polar",
+    });
+  }
+  if (activity.active_calories != null) {
+    points.push({
+      seriesType: "active_energy",
+      recordedAt,
+      value: activity.active_calories,
+      externalId: `polar-activity-${dateStr}:active_energy`,
+      source: "polar",
+    });
+  }
+  if (activity.distance_from_steps != null) {
+    points.push({
+      seriesType: "distance",
+      recordedAt,
+      value: activity.distance_from_steps,
+      externalId: `polar-activity-${dateStr}:distance`,
+      source: "polar",
+    });
+  }
+  return points;
+}
+
+async function fetchPolarSleep(
+  accessToken: string,
+  startDate: number,
+  endDate: number,
+): Promise<NormalizedEvent[]> {
+  try {
+    const response = await makeAuthenticatedRequest<{ nights?: PolarSleep[] } | PolarSleep[]>(
+      POLAR_API_BASE,
+      "/v3/users/sleep",
+      accessToken,
+    );
+    const nights = Array.isArray(response)
+      ? response
+      : Array.isArray(response?.nights)
+        ? response.nights
+        : [];
+    return nights
+      .map(normalizePolarSleep)
+      .filter(
+        (event): event is NormalizedEvent =>
+          event !== null && event.startDatetime >= startDate && event.startDatetime <= endDate,
+      );
+  } catch {
+    return [];
+  }
+}
+
+async function fetchPolarNightlyRecharge(
+  accessToken: string,
+  startDate: number,
+  endDate: number,
+): Promise<PolarNightlyRecharge[]> {
+  try {
+    const response = await makeAuthenticatedRequest<
+      { recharges?: PolarNightlyRecharge[] } | PolarNightlyRecharge[]
+    >(POLAR_API_BASE, "/v3/users/nightly-recharge", accessToken);
+    const list = Array.isArray(response)
+      ? response
+      : Array.isArray(response?.recharges)
+        ? response.recharges
+        : [];
+    return list.filter((item) => {
+      const ts = Date.parse(`${item.date}T00:00:00Z`);
+      return !Number.isNaN(ts) && ts >= startDate - 86_400_000 && ts <= endDate + 86_400_000;
+    });
+  } catch {
+    return [];
+  }
+}
+
+async function fetchPolarActivities(
+  accessToken: string,
+  startDate: number,
+  endDate: number,
+): Promise<PolarActivity[]> {
+  try {
+    const response = await makeAuthenticatedRequest<
+      { activities?: PolarActivity[] } | PolarActivity[]
+    >(POLAR_API_BASE, "/v3/users/activities", accessToken);
+    const list = Array.isArray(response)
+      ? response
+      : Array.isArray(response?.activities)
+        ? response.activities
+        : [];
+    return list.filter((item) => {
+      const dateStr = item.date ?? item.start_time?.slice(0, 10);
+      if (!dateStr) return false;
+      const ts = Date.parse(`${dateStr}T00:00:00Z`);
+      return !Number.isNaN(ts) && ts >= startDate - 86_400_000 && ts <= endDate + 86_400_000;
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchPolarContinuousHeartRateForDate(
+  accessToken: string,
+  dateIso: string,
+): Promise<NormalizedDataPoint[]> {
+  try {
+    const record = await makeAuthenticatedRequest<PolarContinuousHeartRate>(
+      POLAR_API_BASE,
+      `/v3/users/continuous-heart-rate/${encodeURIComponent(dateIso)}`,
+      accessToken,
+    );
+    return normalizePolarContinuousHeartRate(record);
+  } catch {
+    return [];
+  }
+}
+
+async function fetchPolarDataPoints(
+  accessToken: string,
+  startDate: number,
+  endDate: number,
+): Promise<NormalizedDataPoint[]> {
+  const [recharges, activities] = await Promise.all([
+    fetchPolarNightlyRecharge(accessToken, startDate, endDate),
+    fetchPolarActivities(accessToken, startDate, endDate),
+  ]);
+
+  const points: NormalizedDataPoint[] = [
+    ...recharges.flatMap(normalizePolarNightlyRechargeDataPoints),
+    ...activities.flatMap(normalizePolarActivityDataPoints),
+  ];
+
+  // Fetch up to 7 most recent days of single-day continuous heart rate within range.
+  const maxDays = 7;
+  const endDayMs = Date.UTC(
+    new Date(endDate).getUTCFullYear(),
+    new Date(endDate).getUTCMonth(),
+    new Date(endDate).getUTCDate(),
+  );
+  const startDayMs = Date.UTC(
+    new Date(startDate).getUTCFullYear(),
+    new Date(startDate).getUTCMonth(),
+    new Date(startDate).getUTCDate(),
+  );
+  for (let i = 0; i < maxDays; i += 1) {
+    const dayMs = endDayMs - i * 86_400_000;
+    if (dayMs < startDayMs) break;
+    const dateIso = new Date(dayMs).toISOString().slice(0, 10);
+    const chrPoints = await fetchPolarContinuousHeartRateForDate(accessToken, dateIso);
+    points.push(...chrPoints);
+  }
+
+  return points;
+}
+
+async function fetchPolarDailySummaries(
+  accessToken: string,
+  startDate: number,
+  endDate: number,
+): Promise<NormalizedDailySummary[]> {
+  const [activities, recharges, sleeps] = await Promise.all([
+    fetchPolarActivities(accessToken, startDate, endDate),
+    fetchPolarNightlyRecharge(accessToken, startDate, endDate),
+    fetchPolarSleep(accessToken, startDate, endDate),
+  ]);
+
+  const summaries: NormalizedDailySummary[] = [];
+
+  for (const activity of activities) {
+    const date = activity.date ?? activity.start_time?.slice(0, 10);
+    if (!date) continue;
+    const activeMinutes = activity.active_duration
+      ? Math.round(parsePolarDuration(activity.active_duration) / 60)
+      : undefined;
+    summaries.push({
+      date,
+      category: "activity",
+      totalSteps: activity.active_steps ?? activity.steps,
+      totalCalories: activity.calories,
+      activeCalories: activity.active_calories,
+      totalDistance: activity.distance_from_steps,
+      activeMinutes,
+    });
+  }
+
+  for (const recharge of recharges) {
+    summaries.push({
+      date: recharge.date,
+      category: "recovery",
+      restingHeartRate: recharge.heart_rate_avg,
+      hrvRmssd: recharge.heart_rate_variability_avg,
+    });
+  }
+
+  for (const sleep of sleeps) {
+    const date = new Date(sleep.endDatetime ?? sleep.startDatetime).toISOString().slice(0, 10);
+    summaries.push({
+      date,
+      category: "sleep",
+      sleepDurationMinutes: sleep.sleepTotalDurationMinutes,
+      sleepEfficiency: sleep.sleepEfficiencyScore,
+      deepSleepMinutes: sleep.sleepDeepMinutes,
+      remSleepMinutes: sleep.sleepRemMinutes,
+      lightSleepMinutes: sleep.sleepLightMinutes,
+      awakeDuringMinutes: sleep.sleepAwakeMinutes,
+      timeInBedMinutes: sleep.sleepTimeInBedMinutes,
+    });
+  }
+
+  return summaries;
+}
+
 export const polarProvider: ProviderAdapter = {
   name: "polar",
   oauthConfig: buildPolarOAuthConfig,
@@ -245,5 +672,11 @@ export const polarProvider: ProviderAdapter = {
       method: "DELETE",
     });
   },
-  fetchEvents: fetchPolarWorkouts,
+  fetchEvents: async (accessToken, startDate, endDate, credentials) => {
+    const workouts = await fetchPolarWorkouts(accessToken, startDate, endDate, credentials);
+    const sleeps = await fetchPolarSleep(accessToken, startDate, endDate);
+    return [...workouts, ...sleeps];
+  },
+  fetchDataPoints: fetchPolarDataPoints,
+  fetchDailySummaries: fetchPolarDailySummaries,
 };

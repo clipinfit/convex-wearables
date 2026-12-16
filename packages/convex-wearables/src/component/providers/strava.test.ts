@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { normalizeStravaActivity } from "./strava";
+import { normalizeStravaActivity, normalizeStravaActivitySegments } from "./strava";
 
 // ---------------------------------------------------------------------------
 // Factory helper — builds a minimal valid Strava activity
@@ -191,5 +191,52 @@ describe("Strava normalizeActivity", () => {
     expect(event.energyBurned).toBeUndefined();
     expect(event.averageWatts).toBeUndefined();
     expect(event.deviceModel).toBeUndefined();
+  });
+
+  it("maps HybridRacing to cardio_training and normalizes laps and metric splits", () => {
+    const event = normalizeStravaActivity(
+      makeActivity({ sport_type: "HybridRacing", type: "Workout" }),
+    );
+    expect(event.type).toBe("cardio_training");
+
+    const segments = normalizeStravaActivitySegments({
+      laps: [
+        {
+          lap_index: 1,
+          start_date: "2026-03-15T08:00:00Z",
+          elapsed_time: 300,
+          moving_time: 295,
+          distance: 1000,
+          average_heartrate: 158,
+          max_heartrate: 170,
+          average_speed: 3.33,
+          average_cadence: 86,
+        },
+      ],
+      splits_metric: [
+        {
+          split: 1,
+          elapsed_time: 298,
+          moving_time: 298,
+          distance: 1000,
+          average_heartrate: 156,
+          average_speed: 3.35,
+        },
+      ],
+    });
+    expect(segments).toHaveLength(2);
+    expect(segments[0]).toMatchObject({
+      kind: "lap",
+      index: 1,
+      distanceMeters: 1000,
+      averageHeartRate: 158,
+      averageCadence: 86,
+    });
+    expect(segments[1]).toMatchObject({
+      kind: "split",
+      index: 1,
+      distanceMeters: 1000,
+      averageHeartRate: 156,
+    });
   });
 });

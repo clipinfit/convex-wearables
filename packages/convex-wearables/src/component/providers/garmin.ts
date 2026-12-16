@@ -167,6 +167,8 @@ export interface GarminBodyComp {
   bodyFatInPercent?: number;
   bodyMassIndex?: number;
   muscleMassInGrams?: number;
+  boneMassInGrams?: number;
+  bodyWaterInPercent?: number;
 }
 
 export interface GarminHrv {
@@ -231,6 +233,8 @@ export interface GarminSkinTemp {
   summaryId?: string;
   startTimeInSeconds: number;
   skinTemperature?: number;
+  avgDeviation?: number;
+  skinTemperatureDeviation?: number;
 }
 
 export interface GarminHealthSnapshot {
@@ -874,6 +878,24 @@ export function normalizeBodyCompositionDataPoints(
     });
   }
 
+  if (bodyComp.boneMassInGrams != null) {
+    points.push({
+      seriesType: "bone_mass",
+      recordedAt,
+      value: bodyComp.boneMassInGrams / 1000,
+      externalId: bodyComp.summaryId ? `${bodyComp.summaryId}:bone_mass` : undefined,
+    });
+  }
+
+  if (bodyComp.bodyWaterInPercent != null) {
+    points.push({
+      seriesType: "body_water_percentage",
+      recordedAt,
+      value: bodyComp.bodyWaterInPercent,
+      externalId: bodyComp.summaryId ? `${bodyComp.summaryId}:body_water_percentage` : undefined,
+    });
+  }
+
   return points;
 }
 
@@ -1104,18 +1126,30 @@ export function normalizeUserMetricsDataPoints(
 export function normalizeSkinTemperatureDataPoints(
   skinTemp: GarminSkinTemp,
 ): NormalizedDataPoint[] {
-  if (!skinTemp.startTimeInSeconds || skinTemp.skinTemperature == null) {
+  if (!skinTemp.startTimeInSeconds) {
     return [];
   }
 
-  return [
-    {
+  const points: NormalizedDataPoint[] = [];
+  const recordedAt = skinTemp.startTimeInSeconds * 1000;
+  if (skinTemp.skinTemperature != null) {
+    points.push({
       seriesType: "skin_temperature",
-      recordedAt: skinTemp.startTimeInSeconds * 1000,
+      recordedAt,
       value: skinTemp.skinTemperature,
       externalId: skinTemp.summaryId,
-    },
-  ];
+    });
+  }
+  const deviation = skinTemp.skinTemperatureDeviation ?? skinTemp.avgDeviation;
+  if (deviation != null) {
+    points.push({
+      seriesType: "skin_temperature_deviation",
+      recordedAt,
+      value: deviation,
+      externalId: skinTemp.summaryId ? `${skinTemp.summaryId}:deviation` : undefined,
+    });
+  }
+  return points;
 }
 
 export function normalizeHealthSnapshotDataPoints(

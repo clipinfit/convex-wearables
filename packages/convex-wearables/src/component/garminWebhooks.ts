@@ -187,6 +187,14 @@ export const processPushPayload = action({
             externalId: daily.summaryId ? `${daily.summaryId}:resting_heart_rate` : undefined,
           });
         }
+        if (normalized.activeMinutes != null) {
+          points.push({
+            seriesType: "exercise_time",
+            recordedAt: daily.startTimeInSeconds * 1000,
+            value: normalized.activeMinutes,
+            externalId: daily.summaryId ? `${daily.summaryId}:exercise_time` : undefined,
+          });
+        }
         if (normalized.heartRateSamples?.length) {
           points.push(
             ...normalized.heartRateSamples.map((sample) => ({

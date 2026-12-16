@@ -12,7 +12,7 @@ import type {
 const API_BASE = "https://api.prod.whoop.com";
 const WHOOP_PER_PAGE = 25;
 const WHOOP_SCOPE =
-  "offline read:workout read:sleep read:recovery read:body_measurement read:profile";
+  "offline read:workout read:sleep read:recovery read:cycles read:body_measurement read:profile";
 
 interface WhoopWorkoutScore {
   average_heart_rate?: number;
@@ -86,6 +86,28 @@ interface WhoopRecoveryCollection {
 interface WhoopBodyMeasurement {
   height_meter?: number;
   weight_kilogram?: number;
+}
+
+export interface WhoopCycle {
+  id: number | string;
+  start: string;
+  end?: string | null;
+  timezone_offset?: string;
+  score_state?: string;
+  score?: {
+    strain?: number;
+    kilojoule?: number;
+    average_heart_rate?: number;
+    max_heart_rate?: number;
+    step_count?: number;
+    steps?: number;
+  };
+}
+
+interface WhoopCycleCollection {
+  records?: WhoopCycle[];
+  next_token?: string;
+  nextToken?: string;
 }
 
 // WHOOP sport names normalized into the component workout taxonomy.
@@ -210,6 +232,16 @@ const WHOOP_TYPE_MAP: Record<string, string> = {
   "dedicated parenting": "other",
   "wheelchair pushing": "walking",
   paintball: "sport",
+  hyrox: "cardio_training",
+  rucking: "hiking",
+  "trail running": "trail_running",
+  "indoor cycling": "indoor_cycling",
+  snowshoeing: "snowshoeing",
+  crossfit: "cardio_training",
+  calisthenics: "strength_training",
+  "ice climbing": "rock_climbing",
+  "open water swimming": "open_water_swimming",
+  "pool swimming": "pool_swimming",
   other: "other",
 };
 
@@ -379,6 +411,90 @@ function normalizeBodyMeasurement(body: WhoopBodyMeasurement): NormalizedDataPoi
   }
 
   return points;
+}
+
+function parseTimezoneOffsetMinutes(offset?: string): number {
+  if (!offset) return 0;
+  const match = /^([+-])(\d{2}):?(\d{2})$/.exec(offset.trim());
+  if (!match) return 0;
+  const sign = match[1] === "-" ? -1 : 1;
+  return sign * (Number(match[2]) * 60 + Number(match[3]));
+}
+
+export function resolveWhoopCycleLocalDate(
+  cycle: Pick<WhoopCycle, "start" | "timezone_offset">,
+): string | undefined {
+  const startMs = parseTimestamp(cycle.start);
+  if (startMs === undefined) return undefined;
+  const offsetMin = parseTimezoneOffsetMinutes(cycle.timezone_offset);
+  return new Date(startMs + offsetMin * 60_000).toISOString().slice(0, 10);
+}
+
+export function normalizeWhoopCycleDataPoints(cycle: WhoopCycle): NormalizedDataPoint[] {
+  if (cycle.score_state && cycle.score_state !== "SCORED") return [];
+  const score = cycle.score;
+  if (!score) return [];
+  const recordedAt = parseTimestamp(cycle.start) ?? Date.now();
+  const points: NormalizedDataPoint[] = [];
+  const baseId = `whoop-cycle-${cycle.id}`;
+
+  const steps = score.step_count ?? score.steps;
+  if (steps != null && Number.isFinite(steps)) {
+    points.push({
+      seriesType: "steps",
+      recordedAt,
+      value: steps,
+      externalId: `${baseId}:steps`,
+      source: "whoop",
+    });
+  }
+  if (score.kilojoule != null && Number.isFinite(score.kilojoule)) {
+    points.push({
+      seriesType: "active_energy",
+      recordedAt,
+      value: Math.round(score.kilojoule * 0.239),
+      externalId: `${baseId}:active_energy`,
+      source: "whoop",
+    });
+  }
+  return points;
+}
+
+export function normalizeWhoopCycleSummary(cycle: WhoopCycle): NormalizedDailySummary | null {
+  if (cycle.score_state && cycle.score_state !== "SCORED") return null;
+  const date = resolveWhoopCycleLocalDate(cycle);
+  const score = cycle.score;
+  if (!date || !score) return null;
+  const steps = score.step_count ?? score.steps;
+  const activeCalories =
+    score.kilojoule != null && Number.isFinite(score.kilojoule)
+      ? Math.round(score.kilojoule * 0.239)
+      : undefined;
+
+  return {
+    date,
+    category: "activity",
+    totalSteps: steps,
+    activeCalories,
+    avgHeartRate: score.average_heart_rate,
+    maxHeartRate: score.max_heart_rate,
+  };
+}
+
+async function fetchWhoopCycles(
+  accessToken: string,
+  startDate: number,
+  endDate: number,
+): Promise<WhoopCycle[]> {
+  try {
+    const responses = await fetchPaged<WhoopCycleCollection>(accessToken, "/developer/v2/cycle", {
+      start: toDateTime(startDate),
+      end: toDateTime(endDate),
+    });
+    return responses.flatMap((res) => res.records ?? []);
+  } catch {
+    return [];
+  }
 }
 
 async function fetchPaged<T extends { records?: unknown; next_token?: string; nextToken?: string }>(
@@ -672,11 +788,17 @@ export const whoopProvider: ProviderAdapter = {
   fetchDataPoints: async (accessToken, startDate, endDate) => {
     const recovery = await fetchWhoopRecovery(accessToken, startDate, endDate);
     const body = await fetchWhoopBodyMeasurement(accessToken);
-    return [...recovery, ...body];
+    const cycles = await fetchWhoopCycles(accessToken, startDate, endDate);
+    const cyclePoints = cycles.flatMap(normalizeWhoopCycleDataPoints);
+    return [...recovery, ...body, ...cyclePoints];
   },
   fetchDailySummaries: async (accessToken, startDate, endDate) => {
     const events = (await whoopProvider.fetchEvents?.(accessToken, startDate, endDate)) ?? [];
     const points = (await whoopProvider.fetchDataPoints?.(accessToken, startDate, endDate)) ?? [];
-    return aggregateDailySummaries(events, points);
+    const cycles = await fetchWhoopCycles(accessToken, startDate, endDate);
+    const cycleSummaries = cycles
+      .map(normalizeWhoopCycleSummary)
+      .filter((s): s is NormalizedDailySummary => s !== null);
+    return [...aggregateDailySummaries(events, points), ...cycleSummaries];
   },
 };

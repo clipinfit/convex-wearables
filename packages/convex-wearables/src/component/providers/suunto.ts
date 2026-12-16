@@ -319,14 +319,46 @@ export function normalizeSuuntoSleep(raw: any): NormalizedEvent | null {
   };
 }
 
-async function fetchSleepEvents(
+export function normalizeSuuntoSleepDataPoints(raw: any): NormalizedDataPoint[] {
+  const entry = raw.entryData ?? {};
+  const timestamp =
+    parseTimestamp(entry.BedtimeEnd) ??
+    parseTimestamp(raw.timestamp) ??
+    parseTimestamp(entry.BedtimeStart);
+  if (!timestamp) return [];
+  const points: NormalizedDataPoint[] = [];
+  const sleepId = entry.SleepId != null ? `suunto-sleep-${entry.SleepId}` : undefined;
+
+  if (entry.Spo2Max != null && Number.isFinite(Number(entry.Spo2Max))) {
+    const rawSpo2 = Number(entry.Spo2Max);
+    points.push({
+      seriesType: "oxygen_saturation",
+      recordedAt: timestamp,
+      value: rawSpo2 <= 1 ? rawSpo2 * 100 : rawSpo2,
+      externalId: sleepId ? `${sleepId}:spo2_max` : undefined,
+      source: "suunto",
+    });
+  }
+  if (entry.AvgHRV != null && Number.isFinite(Number(entry.AvgHRV))) {
+    points.push({
+      seriesType: "heart_rate_variability_rmssd",
+      recordedAt: timestamp,
+      value: Number(entry.AvgHRV),
+      externalId: sleepId ? `${sleepId}:avg_hrv` : undefined,
+      source: "suunto",
+    });
+  }
+  return points;
+}
+
+async function fetchSleepRaw(
   accessToken: string,
   startDate: number,
   endDate: number,
   credentials?: ProviderCredentials,
-): Promise<NormalizedEvent[]> {
+): Promise<any[]> {
   const headers = buildHeaders(credentials?.subscriptionKey);
-  const events: NormalizedEvent[] = [];
+  const allEntries: any[] = [];
   let cursor = startDate;
 
   while (cursor < endDate) {
@@ -340,16 +372,42 @@ async function fetchSleepEvents(
     });
 
     const entries = Array.isArray(response) ? response : [];
-    for (const entry of entries) {
-      const normalized = normalizeSuuntoSleep(entry);
-      if (normalized) events.push(normalized);
-    }
+    allEntries.push(...entries);
 
     if (chunkEnd === endDate) break;
     cursor = chunkEnd;
   }
 
+  return allEntries;
+}
+
+async function fetchSleepEvents(
+  accessToken: string,
+  startDate: number,
+  endDate: number,
+  credentials?: ProviderCredentials,
+): Promise<NormalizedEvent[]> {
+  const entries = await fetchSleepRaw(accessToken, startDate, endDate, credentials);
+  const events: NormalizedEvent[] = [];
+  for (const entry of entries) {
+    const normalized = normalizeSuuntoSleep(entry);
+    if (normalized) events.push(normalized);
+  }
   return events;
+}
+
+async function fetchSleepDataPoints(
+  accessToken: string,
+  startDate: number,
+  endDate: number,
+  credentials?: ProviderCredentials,
+): Promise<NormalizedDataPoint[]> {
+  try {
+    const entries = await fetchSleepRaw(accessToken, startDate, endDate, credentials);
+    return entries.flatMap(normalizeSuuntoSleepDataPoints);
+  } catch {
+    return [];
+  }
 }
 
 export function normalizeSuuntoRecoverySample(raw: any): NormalizedDataPoint[] {
@@ -633,7 +691,8 @@ export const suuntoProvider: ProviderAdapter = {
     const recovery = await fetchSuuntoRecovery(accessToken, startDate, endDate, credentials);
     const activity = await fetchSuuntoActivity(accessToken, startDate, endDate, credentials);
     const daily = await fetchDailyStats(accessToken, startDate, endDate, credentials);
-    return [...recovery, ...activity, ...daily];
+    const sleepPoints = await fetchSleepDataPoints(accessToken, startDate, endDate, credentials);
+    return [...recovery, ...activity, ...daily, ...sleepPoints];
   },
   fetchDailySummaries: async (accessToken, startDate, endDate, credentials) => {
     return aggregateDailySummaries(accessToken, startDate, endDate, credentials);

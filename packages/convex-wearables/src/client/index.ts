@@ -117,8 +117,15 @@ export {
   supportsHistoricalSync,
   supportsManualSync,
 } from "./providerCapabilities.js";
-export type { ActivityEvent, SeriesType, SleepEvent, SleepStage, WorkoutEvent } from "./types.js";
-export { SERIES_TYPES } from "./types.js";
+export type {
+  ActivityEvent,
+  DeviceType,
+  SeriesType,
+  SleepEvent,
+  SleepStage,
+  WorkoutEvent,
+} from "./types.js";
+export { DEVICE_TYPES, SERIES_TYPES } from "./types.js";
 // Re-export types for consumers
 export type {
   AggregateStats,
