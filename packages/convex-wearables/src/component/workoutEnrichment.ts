@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import type { ProviderName } from "../client/types";
 import type { Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx, mutation, query } from "./_generated/server";
 import { assertIngestionAllowed } from "./lifecycle";
@@ -65,16 +66,7 @@ async function replaceDetails(
   args: {
     eventId: Id<"events">;
     userId: string;
-    provider:
-      | "garmin"
-      | "suunto"
-      | "polar"
-      | "whoop"
-      | "strava"
-      | "apple"
-      | "samsung"
-      | "google"
-      | "synthetic";
+    provider: ProviderName;
     segments: Array<
       Record<string, unknown> & { kind: "lap" | "split" | "length" | "set"; index: number }
     >;

@@ -461,7 +461,16 @@ describe("package exports", () => {
       clientSdk: true,
       implemented: true,
     });
-    expect(client.getAllProviderCapabilityInfo()).toHaveLength(9);
+    expect(getProviderCapabilityInfo("oura")).toMatchObject({
+      restPull: true,
+      webhookPing: true,
+      webhookRegistrationApi: true,
+    });
+    expect(getProviderCapabilityInfo("ultrahuman")).toMatchObject({
+      restPull: true,
+      maxHistoricalDays: 31,
+    });
+    expect(client.getAllProviderCapabilityInfo()).toHaveLength(11);
   });
 
   it("passes provider-specific pull lookback configuration to sync actions", async () => {

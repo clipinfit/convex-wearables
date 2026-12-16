@@ -10,6 +10,8 @@ export const providerName = v.union(
   v.literal("polar"),
   v.literal("whoop"),
   v.literal("strava"),
+  v.literal("oura"),
+  v.literal("ultrahuman"),
   v.literal("apple"),
   v.literal("samsung"),
   v.literal("google"),

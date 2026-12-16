@@ -14,6 +14,8 @@ export type ProviderName =
   | "polar"
   | "whoop"
   | "strava"
+  | "oura"
+  | "ultrahuman"
   | "apple"
   | "samsung"
   | "google"

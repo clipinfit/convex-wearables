@@ -3,10 +3,12 @@
  */
 
 import { garminProvider } from "./garmin";
+import { ouraProvider } from "./oura";
 import { polarProvider } from "./polar";
 import { stravaProvider } from "./strava";
 import { suuntoProvider } from "./suunto";
 import type { ProviderAdapter } from "./types";
+import { ultrahumanProvider } from "./ultrahuman";
 import { whoopProvider } from "./whoop";
 
 // ---------------------------------------------------------------------------
@@ -19,6 +21,8 @@ const PROVIDERS: Record<string, ProviderAdapter> = {
   polar: polarProvider,
   whoop: whoopProvider,
   suunto: suuntoProvider,
+  oura: ouraProvider,
+  ultrahuman: ultrahumanProvider,
 };
 
 /**
