@@ -64,6 +64,51 @@ const sourceMetadataValidator = v.object({
   bundle_identifier: v.optional(v.string()),
 });
 
+const sdkWorkoutSegmentValidator = v.object({
+  kind: v.union(v.literal("lap"), v.literal("split"), v.literal("length"), v.literal("set")),
+  index: v.number(),
+  startDatetime: v.optional(v.number()),
+  elapsedSeconds: v.optional(v.number()),
+  timerSeconds: v.optional(v.number()),
+  distanceMeters: v.optional(v.number()),
+  averageHeartRate: v.optional(v.number()),
+  maxHeartRate: v.optional(v.number()),
+  averageSpeed: v.optional(v.number()),
+  maxSpeed: v.optional(v.number()),
+  averagePower: v.optional(v.number()),
+  maxPower: v.optional(v.number()),
+  averageCadence: v.optional(v.number()),
+  strokes: v.optional(v.number()),
+  exercise: v.optional(v.string()),
+  repetitions: v.optional(v.number()),
+  weight: v.optional(v.number()),
+  weightUnit: v.optional(v.string()),
+  setType: v.optional(v.string()),
+});
+
+const sdkMenstrualCycleValidator = v.object({
+  externalId: v.optional(v.string()),
+  periodStartDate: v.string(),
+  dayInCycle: v.optional(v.number()),
+  cycleLength: v.optional(v.number()),
+  predictedCycleLength: v.optional(v.number()),
+  periodLength: v.optional(v.number()),
+  currentPhase: v.optional(v.number()),
+  currentPhaseType: v.optional(v.string()),
+  lengthOfCurrentPhase: v.optional(v.number()),
+  daysUntilNextPhase: v.optional(v.number()),
+  isPredictedCycle: v.optional(v.boolean()),
+  fertileWindowStart: v.optional(v.number()),
+  lengthOfFertileWindow: v.optional(v.number()),
+  lastUpdatedAt: v.optional(v.number()),
+  isPregnant: v.optional(v.boolean()),
+  pregnancyDueDate: v.optional(v.string()),
+  pregnancyOriginalDueDate: v.optional(v.string()),
+  pregnancyCycleStartDate: v.optional(v.string()),
+  pregnancyTitle: v.optional(v.string()),
+  numberOfBabies: v.optional(v.string()),
+});
+
 const sdkEventValidator = v.object({
   category: v.union(v.literal("workout"), v.literal("sleep")),
   type: v.optional(v.string()),
@@ -103,6 +148,7 @@ const sdkEventValidator = v.object({
       }),
     ),
   ),
+  segments: v.optional(v.array(sdkWorkoutSegmentValidator)),
   deviceModel: v.optional(v.string()),
   softwareVersion: v.optional(v.string()),
   source: v.optional(v.string()),
@@ -197,22 +243,40 @@ function sourceCacheKey(provider: SdkProvider, metadata: SourceMetadata): string
   ].join("::");
 }
 
+function isThirdPartyHealthKitWriter(sourceName?: string): boolean {
+  if (!sourceName) return false;
+  const lower = sourceName.trim().toLowerCase();
+  if (!lower) return false;
+  return !lower.startsWith("com.apple.") && lower !== "apple health" && lower !== "apple watch";
+}
+
 function resolveSourceMetadata(
   defaults: SourceMetadata | undefined,
   item: SourceMetadata,
+  provider?: SdkProvider,
 ): SourceMetadata {
+  const itemOriginalSource =
+    item.originalSourceName ??
+    item.appId ??
+    item.app_id ??
+    item.bundleIdentifier ??
+    item.bundle_identifier;
+
+  // Do not attach the relaying iPhone's device model to third-party HealthKit writer records.
+  const suppressRelayingIphoneModel =
+    provider === "apple" &&
+    item.deviceModel === undefined &&
+    isThirdPartyHealthKitWriter(itemOriginalSource) &&
+    defaults?.deviceModel !== undefined &&
+    /^iphone/i.test(defaults.deviceModel);
+
   return {
-    deviceModel: item.deviceModel ?? defaults?.deviceModel,
+    deviceModel:
+      item.deviceModel ?? (suppressRelayingIphoneModel ? undefined : defaults?.deviceModel),
     softwareVersion: item.softwareVersion ?? defaults?.softwareVersion,
     source: item.source ?? defaults?.source,
     deviceType: item.deviceType ?? defaults?.deviceType,
-    originalSourceName:
-      item.originalSourceName ??
-      item.appId ??
-      item.app_id ??
-      item.bundleIdentifier ??
-      item.bundle_identifier ??
-      defaults?.originalSourceName,
+    originalSourceName: itemOriginalSource ?? defaults?.originalSourceName,
     appId: item.appId ?? defaults?.appId,
     app_id: item.app_id ?? defaults?.app_id,
     bundleIdentifier: item.bundleIdentifier ?? defaults?.bundleIdentifier,
@@ -268,12 +332,14 @@ export const ingestNormalizedPayload = action({
     dataPoints: v.optional(v.array(sdkDataPointValidator)),
     summaries: v.optional(v.array(sdkSummaryValidator)),
     dailySummaries: v.optional(v.array(sdkSummaryValidator)),
+    menstrualCycles: v.optional(v.array(sdkMenstrualCycleValidator)),
   },
   returns: v.object({
     connectionId: v.id("connections"),
     eventsStored: v.number(),
     dataPointsStored: v.number(),
     summariesStored: v.number(),
+    menstrualCyclesStored: v.optional(v.number()),
   }),
   handler: async (ctx, args) => {
     return await ingestValidatedPayload(ctx, args);
@@ -373,23 +439,28 @@ async function ingestValidatedPayload(ctx: ActionCtx, args: SdkPushPayload) {
   const events = args.events ?? [];
   const dataPoints = args.dataPoints ?? [];
   const summaries = [...(args.summaries ?? []), ...(args.dailySummaries ?? [])];
+  const menstrualCycles = args.menstrualCycles ?? [];
 
   assertPayloadWithinLimits({ events, dataPoints, summaries });
 
   if (events.length > 0) {
-    const docs = [];
+    const plainDocs = [];
     for (const event of events) {
-      const metadata = resolveSourceMetadata(defaultMetadata, {
-        deviceModel: event.deviceModel,
-        softwareVersion: event.softwareVersion,
-        source: event.source,
-        deviceType: event.deviceType,
-        originalSourceName: event.originalSourceName,
-        appId: event.appId,
-        app_id: event.app_id,
-        bundleIdentifier: event.bundleIdentifier,
-        bundle_identifier: event.bundle_identifier,
-      });
+      const metadata = resolveSourceMetadata(
+        defaultMetadata,
+        {
+          deviceModel: event.deviceModel,
+          softwareVersion: event.softwareVersion,
+          source: event.source,
+          deviceType: event.deviceType,
+          originalSourceName: event.originalSourceName,
+          appId: event.appId,
+          app_id: event.app_id,
+          bundleIdentifier: event.bundleIdentifier,
+          bundle_identifier: event.bundle_identifier,
+        },
+        args.provider,
+      );
       const dataSourceId = await ensureDataSource(
         ctx,
         {
@@ -401,7 +472,7 @@ async function ingestValidatedPayload(ctx: ActionCtx, args: SdkPushPayload) {
         metadata,
       );
 
-      docs.push({
+      const eventDoc = {
         dataSourceId,
         userId: args.userId,
         category: event.category,
@@ -434,10 +505,23 @@ async function ingestValidatedPayload(ctx: ActionCtx, args: SdkPushPayload) {
         sleepAwakeMinutes: event.sleepAwakeMinutes,
         isNap: event.isNap,
         sleepStages: event.sleepStages,
-      });
+      };
+
+      if (event.category === "workout" && event.segments && event.segments.length > 0) {
+        const eventId = await ctx.runMutation(internal.events.storeEvent, eventDoc);
+        await ctx.runMutation(internal.workoutEnrichment.replaceWorkoutEnrichment, {
+          eventId,
+          userId: args.userId,
+          provider: args.provider,
+          segments: event.segments,
+          zones: [],
+        });
+      } else {
+        plainDocs.push(eventDoc);
+      }
     }
 
-    for (const batch of chunk(docs, EVENT_BATCH_SIZE)) {
+    for (const batch of chunk(plainDocs, EVENT_BATCH_SIZE)) {
       await ctx.runMutation(internal.events.storeEventBatch, {
         events: batch,
       });
@@ -460,17 +544,21 @@ async function ingestValidatedPayload(ctx: ActionCtx, args: SdkPushPayload) {
 
     for (const point of dataPoints) {
       const seriesType = normalizeSeriesType(point.seriesType);
-      const metadata = resolveSourceMetadata(defaultMetadata, {
-        deviceModel: point.deviceModel,
-        softwareVersion: point.softwareVersion,
-        source: point.source,
-        deviceType: point.deviceType,
-        originalSourceName: point.originalSourceName,
-        appId: point.appId,
-        app_id: point.app_id,
-        bundleIdentifier: point.bundleIdentifier,
-        bundle_identifier: point.bundle_identifier,
-      });
+      const metadata = resolveSourceMetadata(
+        defaultMetadata,
+        {
+          deviceModel: point.deviceModel,
+          softwareVersion: point.softwareVersion,
+          source: point.source,
+          deviceType: point.deviceType,
+          originalSourceName: point.originalSourceName,
+          appId: point.appId,
+          app_id: point.app_id,
+          bundleIdentifier: point.bundleIdentifier,
+          bundle_identifier: point.bundle_identifier,
+        },
+        args.provider,
+      );
       const dataSourceId = await ensureDataSource(
         ctx,
         {
@@ -532,6 +620,14 @@ async function ingestValidatedPayload(ctx: ActionCtx, args: SdkPushPayload) {
     });
   }
 
+  for (const cycle of menstrualCycles) {
+    await ctx.runMutation(internal.menstrualCycles.upsert, {
+      userId: args.userId,
+      provider: args.provider,
+      ...cycle,
+    });
+  }
+
   await ctx.runMutation(internal.connections.markSynced, {
     connectionId,
   });
@@ -541,6 +637,7 @@ async function ingestValidatedPayload(ctx: ActionCtx, args: SdkPushPayload) {
     eventsStored: events.length,
     dataPointsStored: dataPoints.length,
     summariesStored: summaries.length,
+    ...(menstrualCycles.length > 0 ? { menstrualCyclesStored: menstrualCycles.length } : {}),
   };
 }
 

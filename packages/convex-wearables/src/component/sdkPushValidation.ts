@@ -48,6 +48,11 @@ const MAX_REJECTION_SAMPLES = 50;
 
 const SERIES_TYPE_ALIASES = {
   hrv_rmssd: "heart_rate_variability_rmssd",
+  SLEEPING_WRIST_TEMPERATURE: "skin_temperature",
+  sleeping_wrist_temperature: "skin_temperature",
+  APPLE_SLEEPING_WRIST_TEMPERATURE: "skin_temperature",
+  apple_sleeping_wrist_temperature: "skin_temperature",
+  HIP_CIRCUMFERENCE: "hip_circumference",
   POWER: "power",
   power: "power",
   SPEED: "speed",
@@ -56,6 +61,13 @@ const SERIES_TYPE_ALIASES = {
   cycling_pedaling_cadence: "cadence",
   TOTAL_CALORIES_BURNED: "total_calories",
   total_calories_burned: "total_calories",
+  ACTIVE_ENERGY_BURNED: "active_energy",
+  active_energy_burned: "active_energy",
+  BASAL_ENERGY_BURNED: "basal_energy",
+  basal_energy_burned: "basal_energy",
+  BONE_MASS: "bone_mass",
+  BODY_WATER_MASS: "body_water_mass",
+  BODY_WATER_PERCENTAGE: "body_water_percentage",
 } as const;
 
 const validSeriesTypes = new Set(Object.keys(SERIES_TYPES));

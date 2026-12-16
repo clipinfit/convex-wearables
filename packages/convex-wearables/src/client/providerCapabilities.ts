@@ -195,3 +195,43 @@ export function createProviderCapabilities(
   }
   return merged;
 }
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * Compute a bounded backfill window on reconnect or resume:
+ * - When `lastSyncedAt` is available, starts from `lastSyncedAt - overlapMs`
+ *   so only the missed gap is backfilled.
+ * - Otherwise falls back to `fallbackDays` (default 30).
+ * - Always caps lookback to the provider's `maxHistoricalDays` when known.
+ */
+export function computeReconnectBackfillWindow(args: {
+  provider: ProviderName;
+  lastSyncedAt?: number;
+  now?: number;
+  overlapMs?: number;
+  fallbackDays?: number;
+}): { startDate: number; endDate: number } {
+  const endDate = args.now ?? Date.now();
+  const overlapMs = Math.max(args.overlapMs ?? 60 * 60 * 1000, 0);
+  const fallbackDays = Math.max(args.fallbackDays ?? 30, 1);
+  const capabilities = getProviderCapabilities(args.provider);
+
+  let startDate =
+    args.lastSyncedAt !== undefined && Number.isFinite(args.lastSyncedAt)
+      ? Math.max(0, args.lastSyncedAt - overlapMs)
+      : endDate - fallbackDays * MS_PER_DAY;
+
+  if (capabilities.maxHistoricalDays !== null) {
+    const earliestAllowed = endDate - capabilities.maxHistoricalDays * MS_PER_DAY;
+    if (startDate < earliestAllowed) {
+      startDate = earliestAllowed;
+    }
+  }
+
+  if (startDate > endDate) {
+    startDate = endDate;
+  }
+
+  return { startDate, endDate };
+}

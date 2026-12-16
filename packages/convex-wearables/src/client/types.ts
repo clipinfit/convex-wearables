@@ -207,6 +207,8 @@ export type WearablesEventType =
   | "sync.started"
   | "sync.completed"
   | "sync.failed"
+  | "sync.data_type.completed"
+  | "sync.data_type.failed"
   | "workout.upserted"
   | "workout.enriched"
   | "workout.deleted"
@@ -215,6 +217,7 @@ export type WearablesEventType =
   | "sleep.upserted"
   | "sleep.deleted"
   | "summary.upserted"
+  | "menstrual_cycle.upserted"
   | "series.batch.upserted"
   | `series.${string}.upserted`
   | "data_deletion.started"
@@ -237,6 +240,7 @@ export interface WearablesEventEnvelope {
       | "sleep"
       | "activity"
       | "summary"
+      | "menstrual_cycle"
       | "series"
       | "deletion";
     id?: string;
@@ -548,6 +552,31 @@ export interface SdkPushEvent extends SdkSourceMetadata {
     startTime: number;
     endTime: number;
   }>;
+  /** Optional provider-neutral workout laps/splits/sets from mobile SDKs. */
+  segments?: WorkoutSegmentInput[];
+}
+
+export interface SdkPushMenstrualCycle {
+  externalId?: string;
+  periodStartDate: string;
+  dayInCycle?: number;
+  cycleLength?: number;
+  predictedCycleLength?: number;
+  periodLength?: number;
+  currentPhase?: number;
+  currentPhaseType?: string;
+  lengthOfCurrentPhase?: number;
+  daysUntilNextPhase?: number;
+  isPredictedCycle?: boolean;
+  fertileWindowStart?: number;
+  lengthOfFertileWindow?: number;
+  lastUpdatedAt?: number;
+  isPregnant?: boolean;
+  pregnancyDueDate?: string;
+  pregnancyOriginalDueDate?: string;
+  pregnancyCycleStartDate?: string;
+  pregnancyTitle?: string;
+  numberOfBabies?: string;
 }
 
 export interface SdkPushDataPoint extends SdkSourceMetadata {
@@ -616,6 +645,7 @@ export interface SdkPushPayload {
    * Prefer `summaries` for new integrations.
    */
   dailySummaries?: SdkPushSummary[];
+  menstrualCycles?: SdkPushMenstrualCycle[];
 }
 
 export type SdkSyncPayload = SdkPushPayload;

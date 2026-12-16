@@ -88,15 +88,22 @@ export const getOrCreate = mutation({
       .first();
 
     if (existing) {
-      // Update fields that may have changed
+      // Update fields that may have changed without wiping previously populated values
+      const nextSoftwareVersion = args.softwareVersion ?? existing.softwareVersion;
+      const nextDeviceType = args.deviceType ?? existing.deviceType;
+      const nextOriginalSourceName = args.originalSourceName ?? existing.originalSourceName;
+      const nextConnectionId = args.connectionId ?? existing.connectionId;
       if (
-        args.softwareVersion !== existing.softwareVersion ||
-        args.deviceType !== existing.deviceType
+        nextSoftwareVersion !== existing.softwareVersion ||
+        nextDeviceType !== existing.deviceType ||
+        nextOriginalSourceName !== existing.originalSourceName ||
+        nextConnectionId !== existing.connectionId
       ) {
         await ctx.db.patch(existing._id, {
-          softwareVersion: args.softwareVersion,
-          deviceType: args.deviceType,
-          connectionId: args.connectionId ?? existing.connectionId,
+          softwareVersion: nextSoftwareVersion,
+          deviceType: nextDeviceType,
+          originalSourceName: nextOriginalSourceName,
+          connectionId: nextConnectionId,
         });
       }
       return existing._id;

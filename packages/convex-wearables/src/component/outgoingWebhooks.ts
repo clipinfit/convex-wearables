@@ -17,6 +17,8 @@ export const WEARABLES_EVENT_TYPES = [
   "sync.started",
   "sync.completed",
   "sync.failed",
+  "sync.data_type.completed",
+  "sync.data_type.failed",
   "workout.upserted",
   "workout.enriched",
   "workout.deleted",
@@ -25,6 +27,7 @@ export const WEARABLES_EVENT_TYPES = [
   "sleep.upserted",
   "sleep.deleted",
   "summary.upserted",
+  "menstrual_cycle.upserted",
   "series.batch.upserted",
   "data_deletion.started",
   "data_deletion.completed",
@@ -42,6 +45,7 @@ const EVENT_GROUPS = [
   "activity.*",
   "sleep.*",
   "summary.*",
+  "menstrual_cycle.*",
   "series.*",
   "data_deletion.*",
 ] as const;
@@ -157,6 +161,7 @@ export type CaptureOutgoingEventArgs = {
     | "sleep"
     | "activity"
     | "summary"
+    | "menstrual_cycle"
     | "series"
     | "deletion";
   subjectId?: string;

@@ -186,6 +186,7 @@ export const getEvents = query({
     category: eventCategory,
     startDate: v.optional(v.number()),
     endDate: v.optional(v.number()),
+    isNap: v.optional(v.boolean()),
     limit: v.optional(v.number()),
     cursor: v.optional(v.string()),
   },
@@ -258,9 +259,14 @@ export const getEvents = query({
 
     const q = buildQuery();
 
-    const results = await q.take(limit + 1);
-    const hasMore = results.length > limit;
-    const events = hasMore ? results.slice(0, limit) : results;
+    const filtered =
+      args.isNap === undefined
+        ? await q.take(limit + 1)
+        : (await q.take(Math.min((limit + 1) * 5, 500))).filter(
+            (event) => Boolean(event.isNap) === args.isNap,
+          );
+    const hasMore = filtered.length > limit;
+    const events = hasMore ? filtered.slice(0, limit) : filtered;
     const nextCursor =
       hasMore && events.length > 0 ? String(events[events.length - 1].startDatetime) : null;
 
@@ -282,6 +288,7 @@ export const getEventsWithSources = query({
     dataSourceId: v.optional(v.id("dataSources")),
     startDate: v.optional(v.number()),
     endDate: v.optional(v.number()),
+    isNap: v.optional(v.boolean()),
     limit: v.optional(v.number()),
     cursor: v.optional(v.string()),
   },
@@ -293,14 +300,19 @@ export const getEventsWithSources = query({
   }),
   handler: async (ctx, args) => {
     const limit = Math.min(Math.max(args.limit ?? 20, 1), 100);
+    const takePerSource = args.isNap === undefined ? limit + 1 : Math.min((limit + 1) * 5, 500);
     const sources = await resolveReadableDataSources(ctx.db, args);
-    const candidates = (
+    const rawCandidates = (
       await Promise.all(
-        sources.map((source) => getEventsForSource(ctx.db, source, args, limit + 1)),
+        sources.map((source) => getEventsForSource(ctx.db, source, args, takePerSource)),
       )
     )
       .flat()
       .sort(compareEventsDescending);
+    const candidates =
+      args.isNap === undefined
+        ? rawCandidates
+        : rawCandidates.filter((event) => Boolean(event.isNap) === args.isNap);
 
     const hasMore = candidates.length > limit;
     const events = candidates.slice(0, limit);

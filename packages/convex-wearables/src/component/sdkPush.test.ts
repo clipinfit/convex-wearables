@@ -607,4 +607,98 @@ describe("sdkPush", () => {
       }),
     ).rejects.toThrow('Unsupported series type "totally_unknown_metric"');
   });
+
+  it("ingests SDK workout segments, menstrual cycles, suppresses relaying iPhone model for third-party HealthKit writers, and supports isNap filtering", async () => {
+    const t = convexTest(schema, modules);
+
+    const res = await t.action(api.sdkPush.ingestNormalizedPayload, {
+      userId: "user-sdk-rich",
+      provider: "apple",
+      sourceMetadata: {
+        deviceModel: "iPhone 16 Pro",
+        source: "healthkit",
+      },
+      events: [
+        {
+          category: "workout",
+          type: "running",
+          startDatetime: Date.parse("2026-03-18T08:00:00Z"),
+          endDatetime: Date.parse("2026-03-18T08:30:00Z"),
+          externalId: "hk-run-1",
+          originalSourceName: "com.strava.stravaride",
+          segments: [
+            { kind: "lap", index: 1, distanceMeters: 1000, elapsedSeconds: 300 },
+            { kind: "lap", index: 2, distanceMeters: 1000, elapsedSeconds: 295 },
+          ],
+        },
+        {
+          category: "sleep",
+          type: "sleep_session",
+          startDatetime: Date.parse("2026-03-18T14:00:00Z"),
+          endDatetime: Date.parse("2026-03-18T14:40:00Z"),
+          externalId: "hk-nap-1",
+          isNap: true,
+        },
+        {
+          category: "sleep",
+          type: "sleep_session",
+          startDatetime: Date.parse("2026-03-17T23:00:00Z"),
+          endDatetime: Date.parse("2026-03-18T07:00:00Z"),
+          externalId: "hk-night-1",
+          isNap: false,
+        },
+      ],
+      dataPoints: [
+        {
+          seriesType: "sleeping_wrist_temperature",
+          recordedAt: Date.parse("2026-03-18T06:00:00Z"),
+          value: 36.4,
+        },
+      ],
+      menstrualCycles: [
+        {
+          externalId: "hk-mct-1",
+          periodStartDate: "2026-03-10",
+          cycleLength: 28,
+          currentPhaseType: "FOLLICULAR",
+        },
+      ],
+    });
+
+    expect(res.eventsStored).toBe(3);
+    expect(res.menstrualCyclesStored).toBe(1);
+
+    const workout = await t.run(async (ctx) => {
+      const events = await ctx.db.query("events").collect();
+      const run = events.find((e) => e.externalId === "hk-run-1")!;
+      const source = await ctx.db.get(run.dataSourceId);
+      const segments = await ctx.db.query("workoutSegments").collect();
+      const cycles = await ctx.db.query("menstrualCycles").collect();
+      const points = await ctx.db.query("dataPoints").collect();
+      return { source, segments, cycles, points };
+    });
+
+    // Third-party HealthKit writer should NOT inherit "iPhone 16 Pro".
+    expect(workout.source?.deviceModel).toBeUndefined();
+    expect(workout.source?.originalSourceName).toBe("com.strava.stravaride");
+    expect(workout.segments).toHaveLength(2);
+    expect(workout.cycles).toHaveLength(1);
+    expect(workout.points[0]?.seriesType).toBe("skin_temperature");
+
+    const napsOnly = await t.query(api.events.getEvents, {
+      userId: "user-sdk-rich",
+      category: "sleep",
+      isNap: true,
+    });
+    expect(napsOnly.events).toHaveLength(1);
+    expect(napsOnly.events[0]?.externalId).toBe("hk-nap-1");
+
+    const nonNaps = await t.query(api.events.getEventsWithSources, {
+      userId: "user-sdk-rich",
+      category: "sleep",
+      isNap: false,
+    });
+    expect(nonNaps.events).toHaveLength(1);
+    expect(nonNaps.events[0]?.externalId).toBe("hk-night-1");
+  });
 });

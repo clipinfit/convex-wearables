@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { internalMutation, query } from "./_generated/server";
 import { assertIngestionAllowed } from "./lifecycle";
+import { captureOutgoingEvent } from "./outgoingWebhooks";
 import { providerName } from "./schema";
 
 // ---------------------------------------------------------------------------
@@ -88,6 +89,19 @@ export const upsert = internalMutation({
         .first();
       if (existing) {
         await ctx.db.patch(existing._id, args);
+        await captureOutgoingEvent(ctx, {
+          userId: args.userId,
+          provider: args.provider,
+          eventType: "menstrual_cycle.upserted",
+          subjectKind: "menstrual_cycle",
+          subjectId: String(existing._id),
+          idempotencyKey: `menstrual_cycle:${existing._id}:${args.periodStartDate}`,
+          data: {
+            menstrualCycleId: String(existing._id),
+            provider: args.provider,
+            periodStartDate: args.periodStartDate,
+          },
+        });
         return existing._id;
       }
     }
@@ -102,10 +116,37 @@ export const upsert = internalMutation({
 
     if (existing) {
       await ctx.db.patch(existing._id, args);
+      await captureOutgoingEvent(ctx, {
+        userId: args.userId,
+        provider: args.provider,
+        eventType: "menstrual_cycle.upserted",
+        subjectKind: "menstrual_cycle",
+        subjectId: String(existing._id),
+        idempotencyKey: `menstrual_cycle:${existing._id}:${args.periodStartDate}`,
+        data: {
+          menstrualCycleId: String(existing._id),
+          provider: args.provider,
+          periodStartDate: args.periodStartDate,
+        },
+      });
       return existing._id;
     }
 
-    return await ctx.db.insert("menstrualCycles", args);
+    const id = await ctx.db.insert("menstrualCycles", args);
+    await captureOutgoingEvent(ctx, {
+      userId: args.userId,
+      provider: args.provider,
+      eventType: "menstrual_cycle.upserted",
+      subjectKind: "menstrual_cycle",
+      subjectId: String(id),
+      idempotencyKey: `menstrual_cycle:${id}:${args.periodStartDate}`,
+      data: {
+        menstrualCycleId: String(id),
+        provider: args.provider,
+        periodStartDate: args.periodStartDate,
+      },
+    });
+    return id;
   },
 });
 

@@ -106,6 +106,7 @@ export {
   stravaWebhookVerify,
 } from "../component/httpHandlers.js";
 export {
+  computeReconnectBackfillWindow,
   createProviderCapabilities,
   getAllProviderCapabilityInfo,
   getDefaultLiveSyncMode,
@@ -117,6 +118,12 @@ export {
   supportsHistoricalSync,
   supportsManualSync,
 } from "./providerCapabilities.js";
+export type {
+  NapInferenceOptions,
+  NapInferenceSession,
+  SleepFinalityInput,
+} from "./sleepUtils.js";
+export { inferNapFlags, isSleepSessionFinal } from "./sleepUtils.js";
 export type {
   ActivityEvent,
   DeviceType,
@@ -350,6 +357,7 @@ export class WearablesClient {
       category: EventCategory;
       startDate?: number;
       endDate?: number;
+      isNap?: boolean;
       limit?: number;
       cursor?: string;
     },
@@ -371,6 +379,7 @@ export class WearablesClient {
       dataSourceId?: string;
       startDate?: number;
       endDate?: number;
+      isNap?: boolean;
       limit?: number;
       cursor?: string;
     },
