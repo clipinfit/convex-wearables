@@ -24,10 +24,8 @@ component release requirement.
 
 This repository uses npm workspaces:
 
-- `packages/convex-wearables` is the publishable npm package;
-- `apps/web` is the Fumadocs documentation site; and
-- `docs` contains project plans and design documents that are not published in
-  the npm package.
+- `packages/convex-wearables` is the publishable npm package; and
+- `apps/web` is the Fumadocs documentation site.
 
 Run `npm install` and the root `build`, `lint`, `typecheck`, and `test` scripts
 to check the whole workspace. Use `npm run dev:web` to run the documentation

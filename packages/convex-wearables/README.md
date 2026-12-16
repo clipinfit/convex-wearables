@@ -774,8 +774,7 @@ Events are deduplicated at two levels:
 This is same-provider replay protection, not cross-provider reconciliation. A
 Garmin workout and a copy observed through Strava have different provider
 identities and may both be stored. Host applications own canonical-source and
-cross-provider duplicate policy; see
-[Strava integration boundaries](https://github.com/clipinfit/convex-wearables/blob/main/docs/strava-integration-boundaries.md).
+cross-provider duplicate policy using the source-aware read APIs.
 
 Data points are deduplicated by `dataSourceId` + `seriesType` + `recordedAt`.
 
