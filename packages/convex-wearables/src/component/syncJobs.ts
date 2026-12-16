@@ -1,5 +1,6 @@
-import { v } from "convex/values";
-import { internalMutation, internalQuery, query } from "./_generated/server";
+import { type Infer, v } from "convex/values";
+import type { Doc } from "./_generated/dataModel";
+import { internalMutation, internalQuery, type MutationCtx, query } from "./_generated/server";
 import { captureOutgoingEvent } from "./outgoingWebhooks";
 import { providerName, syncJobStatus } from "./schema";
 
@@ -115,7 +116,7 @@ export const create = internalMutation({
       eventType: "sync.started",
       subjectKind: "sync",
       subjectId: String(id),
-      idempotencyKey: `sync:${args.idempotencyKey}:started`,
+      idempotencyKey: `sync:${id}:started`,
       data: {
         syncJobId: String(id),
         provider: args.provider,
@@ -128,46 +129,58 @@ export const create = internalMutation({
   },
 });
 
-export const updateStatus = internalMutation({
-  args: {
-    jobId: v.id("syncJobs"),
-    status: syncJobStatus,
-    error: v.optional(v.string()),
-    recordsProcessed: v.optional(v.number()),
-    workflowId: v.optional(v.string()),
-    attempt: v.optional(v.number()),
-    lastHeartbeatAt: v.optional(v.number()),
-    cursor: v.optional(v.string()),
-    currentPhase: v.optional(syncPhase),
-  },
-  handler: async (ctx, args) => {
-    const job = await ctx.db.get(args.jobId);
-    const updates: Record<string, unknown> = { status: args.status };
-    if (args.error !== undefined) updates.error = args.error;
-    if (args.recordsProcessed !== undefined) updates.recordsProcessed = args.recordsProcessed;
-    if (args.workflowId !== undefined) updates.workflowId = args.workflowId;
-    if (args.attempt !== undefined) updates.attempt = args.attempt;
-    if (args.lastHeartbeatAt !== undefined) updates.lastHeartbeatAt = args.lastHeartbeatAt;
-    if (args.cursor !== undefined) updates.cursor = args.cursor;
-    if (args.currentPhase !== undefined) updates.currentPhase = args.currentPhase;
-    if (args.status === "completed" || args.status === "failed" || args.status === "canceled") {
-      updates.completedAt = Date.now();
-    }
-    await ctx.db.patch(args.jobId, updates);
-    if (job && ["completed", "failed"].includes(args.status) && job.status !== args.status)
-      await captureOutgoingEvent(ctx, {
-        userId: job.userId,
+const syncStatusUpdate = v.object({
+  jobId: v.id("syncJobs"),
+  status: syncJobStatus,
+  error: v.optional(v.string()),
+  recordsProcessed: v.optional(v.number()),
+  workflowId: v.optional(v.string()),
+  attempt: v.optional(v.number()),
+  lastHeartbeatAt: v.optional(v.number()),
+  cursor: v.optional(v.string()),
+  currentPhase: v.optional(syncPhase),
+});
+
+/** Persist the terminal state and its outbox event in the same transaction. */
+export async function setSyncJobStatus(
+  ctx: MutationCtx,
+  args: Infer<typeof syncStatusUpdate>,
+): Promise<void> {
+  const job = await ctx.db.get(args.jobId);
+  if (!job || job.status === "completed" || job.status === "failed" || job.status === "canceled")
+    return;
+  if (args.workflowId && job.workflowId && args.workflowId !== job.workflowId) return;
+  const updates: Partial<Doc<"syncJobs">> = { status: args.status };
+  if (args.error !== undefined) updates.error = args.error;
+  if (args.recordsProcessed !== undefined) updates.recordsProcessed = args.recordsProcessed;
+  if (args.workflowId !== undefined) updates.workflowId = args.workflowId;
+  if (args.attempt !== undefined) updates.attempt = args.attempt;
+  if (args.lastHeartbeatAt !== undefined) updates.lastHeartbeatAt = args.lastHeartbeatAt;
+  if (args.cursor !== undefined) updates.cursor = args.cursor;
+  if (args.currentPhase !== undefined) updates.currentPhase = args.currentPhase;
+  if (args.status === "completed" || args.status === "failed" || args.status === "canceled") {
+    updates.completedAt = Date.now();
+  }
+  await ctx.db.patch(args.jobId, updates);
+  if (args.status === "completed" || args.status === "failed") {
+    await captureOutgoingEvent(ctx, {
+      userId: job.userId,
+      provider: job.provider,
+      eventType: args.status === "completed" ? "sync.completed" : "sync.failed",
+      subjectKind: "sync",
+      subjectId: String(job._id),
+      idempotencyKey: `sync:${job._id}:${args.status}`,
+      data: {
+        syncJobId: String(job._id),
         provider: job.provider,
-        eventType: args.status === "completed" ? "sync.completed" : "sync.failed",
-        subjectKind: "sync",
-        subjectId: String(job._id),
-        idempotencyKey: `sync:${job.idempotencyKey}:${args.status}`,
-        data: {
-          syncJobId: String(job._id),
-          provider: job.provider,
-          status: args.status,
-          recordsProcessed: args.recordsProcessed,
-        },
-      });
-  },
+        status: args.status,
+        recordsProcessed: args.recordsProcessed ?? job.recordsProcessed ?? 0,
+      },
+    });
+  }
+}
+
+export const updateStatus = internalMutation({
+  args: syncStatusUpdate.fields,
+  handler: setSyncJobStatus,
 });

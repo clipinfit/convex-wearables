@@ -5,9 +5,14 @@
  * provider token endpoints and APIs.
  */
 
-import { v } from "convex/values";
+import { type Infer, v } from "convex/values";
 import { api, internal } from "./_generated/api";
 import { action, internalAction } from "./_generated/server";
+import {
+  type refreshClaimResult,
+  TOKEN_REFRESH_HTTP_TIMEOUT_MS,
+  TOKEN_REFRESH_LEASE_MS,
+} from "./oauthRefresh";
 import {
   buildAuthorizationUrl,
   exchangeCodeForTokens,
@@ -17,7 +22,7 @@ import {
   refreshAccessToken,
 } from "./providers/oauth";
 import { getProvider } from "./providers/registry";
-import type { OAuthTokenResponse, ProviderCredentials } from "./providers/types";
+import type { ProviderCredentials } from "./providers/types";
 import { providerName } from "./schema";
 
 // ---------------------------------------------------------------------------
@@ -216,72 +221,90 @@ export const ensureValidToken = internalAction({
   args: {
     connectionId: v.id("connections"),
     provider: providerName,
-    accessToken: v.string(),
+    // Accepted for queued calls from earlier versions. The database is authoritative.
+    accessToken: v.optional(v.string()),
     refreshToken: v.optional(v.string()),
     tokenExpiresAt: v.optional(v.number()),
-    clientId: v.string(),
-    clientSecret: v.string(),
+    clientId: v.optional(v.string()),
+    clientSecret: v.optional(v.string()),
     subscriptionKey: v.optional(v.string()),
+    updateStatusOnFailure: v.optional(v.boolean()),
+    expectedGrant: v.optional(v.object({ oauthGrantId: v.optional(v.string()) })),
   },
-  returns: v.string(), // valid access token
-  handler: async (ctx, args) => {
-    // Check if token is still valid (with 5-minute buffer)
-    const bufferMs = 5 * 60 * 1000;
-    if (args.tokenExpiresAt && args.tokenExpiresAt - bufferMs > Date.now()) {
-      return args.accessToken;
-    }
-
-    // Token is expired or about to expire — refresh it
-    if (!args.refreshToken) {
-      await ctx.runMutation(internal.connections.updateStatus, {
-        connectionId: args.connectionId,
-        status: "expired",
-      });
-      throw new Error(
-        `Token expired for ${args.provider} connection and no refresh token available`,
-      );
-    }
-
-    const providerDef = getProvider(args.provider);
-    if (!providerDef) {
-      throw new Error(`Provider "${args.provider}" is not implemented`);
-    }
-
-    const credentials: ProviderCredentials = {
-      clientId: args.clientId,
-      clientSecret: args.clientSecret,
-      subscriptionKey: args.subscriptionKey,
-    };
-    const config = providerDef.oauthConfig(credentials);
-    let tokenResponse: OAuthTokenResponse;
-    try {
-      tokenResponse = await refreshAccessToken(config, args.refreshToken);
-    } catch (error) {
-      if (
-        isProviderApiError(error) &&
-        error.operation === "token_refresh" &&
-        (error.status === 400 || error.status === 401)
-      ) {
-        await ctx.runMutation(internal.connections.updateStatus, {
+  returns: v.string(),
+  handler: async (ctx, args): Promise<string> => {
+    const deadline = Date.now() + TOKEN_REFRESH_LEASE_MS + 5_000;
+    const updateStatusOnFailure = args.updateStatusOnFailure ?? true;
+    while (Date.now() < deadline) {
+      const owner = crypto.randomUUID();
+      const claim: Infer<typeof refreshClaimResult> = await ctx.runMutation(
+        internal.oauthRefresh.claim,
+        {
           connectionId: args.connectionId,
-          status: "revoked",
-        });
+          provider: args.provider,
+          owner,
+          updateStatusOnFailure,
+          expectedGrant: args.expectedGrant,
+        },
+      );
+      if (claim.kind === "ready") return claim.accessToken;
+      if (claim.kind === "unavailable") throw new Error(claim.reason);
+      if (claim.kind === "wait") {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        continue;
       }
-      throw error;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), TOKEN_REFRESH_HTTP_TIMEOUT_MS);
+      try {
+        if (claim.expiresAt <= Date.now()) continue;
+        const providerDef = getProvider(args.provider);
+        if (!providerDef) throw new Error(`Provider "${args.provider}" is not implemented`);
+        if (!args.clientId || !args.clientSecret) {
+          throw new Error("Provider credentials are required to refresh the token");
+        }
+        const config = providerDef.oauthConfig({
+          clientId: args.clientId,
+          clientSecret: args.clientSecret,
+          subscriptionKey: args.subscriptionKey,
+        });
+        const tokenResponse = await refreshAccessToken(
+          config,
+          claim.refreshToken,
+          controller.signal,
+        );
+        const saved = await ctx.runMutation(internal.oauthRefresh.finish, {
+          connectionId: args.connectionId,
+          owner,
+          result: {
+            kind: "success",
+            accessToken: tokenResponse.access_token,
+            refreshToken: tokenResponse.refresh_token ?? claim.refreshToken,
+            tokenExpiresAt:
+              tokenResponse.expires_in === undefined
+                ? undefined
+                : Date.now() + tokenResponse.expires_in * 1000,
+          },
+        });
+        if (saved) return tokenResponse.access_token;
+        // Reconnect, disconnect, or a replacement lease won the race. Read again.
+      } catch (error) {
+        const applied = await ctx.runMutation(internal.oauthRefresh.finish, {
+          connectionId: args.connectionId,
+          owner,
+          result: {
+            kind: "failure",
+            revoke:
+              updateStatusOnFailure &&
+              isProviderApiError(error) &&
+              error.operation === "token_refresh" &&
+              (error.status === 400 || error.status === 401),
+          },
+        });
+        if (applied) throw error;
+      } finally {
+        clearTimeout(timer);
+      }
     }
-
-    const newExpiresAt = tokenResponse.expires_in
-      ? Date.now() + tokenResponse.expires_in * 1000
-      : undefined;
-
-    // Update the connection with new tokens
-    await ctx.runMutation(internal.connections.updateTokens, {
-      connectionId: args.connectionId,
-      accessToken: tokenResponse.access_token,
-      refreshToken: tokenResponse.refresh_token ?? args.refreshToken,
-      tokenExpiresAt: newExpiresAt,
-    });
-
-    return tokenResponse.access_token;
+    throw new Error("Timed out waiting for token refresh; retry the operation");
   },
 });

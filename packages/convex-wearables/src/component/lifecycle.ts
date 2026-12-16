@@ -1,5 +1,5 @@
 import { type Infer, v } from "convex/values";
-import { api, internal } from "./_generated/api";
+import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import {
   action,
@@ -340,11 +340,21 @@ const deregistrationResultValidator = v.object({
 });
 
 export const deregisterConnection = internalAction({
-  args: { connectionId: v.id("connections") },
+  args: {
+    connectionId: v.id("connections"),
+    expectedGrant: v.optional(v.object({ oauthGrantId: v.optional(v.string()) })),
+  },
   returns: deregistrationResultValidator,
   handler: async (ctx, args) => {
-    const connection = await ctx.runQuery(internal.connections.getById, args);
-    if (!connection?.accessToken) return { status: "completed" as const };
+    const connection = await ctx.runQuery(internal.connections.getById, {
+      connectionId: args.connectionId,
+    });
+    if (!connection || (!connection.accessToken && !connection.refreshToken))
+      return { status: "completed" as const };
+
+    if (args.expectedGrant && connection.oauthGrantId !== args.expectedGrant.oauthGrantId) {
+      return { status: "failed" as const, errorCode: "connection_changed" };
+    }
 
     const adapter = getProvider(connection.provider);
     if (!adapter?.deregisterUser) return { status: "unsupported" as const };
@@ -361,7 +371,15 @@ export const deregisterConnection = internalAction({
       : undefined;
 
     try {
-      await adapter.deregisterUser(connection.accessToken, connection.providerUserId, credentials);
+      const accessToken = await ctx.runAction(internal.oauthActions.ensureValidToken, {
+        connectionId: connection._id,
+        expectedGrant: { oauthGrantId: connection.oauthGrantId },
+        provider: connection.provider,
+        clientId: credentials?.clientId,
+        clientSecret: credentials?.clientSecret,
+        subscriptionKey: credentials?.subscriptionKey,
+      });
+      await adapter.deregisterUser(accessToken, connection.providerUserId, credentials);
       return { status: "completed" as const };
     } catch (error) {
       if (isProviderApiError(error) && error.retryable) throw error;
@@ -476,6 +494,7 @@ export const prepareDeletionScope = internalMutation({
         accessToken: undefined,
         refreshToken: undefined,
         tokenExpiresAt: undefined,
+        tokenRefreshLease: undefined,
       });
     }
 
@@ -1076,11 +1095,15 @@ export const deregisterProvider = action({
     try {
       result = await ctx.runAction(internal.lifecycle.deregisterConnection, {
         connectionId: connection._id,
+        expectedGrant: { oauthGrantId: connection.oauthGrantId },
       });
     } catch {
       result = { status: "failed", errorCode: "provider_deregistration_retry_exhausted" };
     }
-    await ctx.runMutation(api.connections.disconnect, args);
+    await ctx.runMutation(internal.connections.disconnectGrant, {
+      connectionId: connection._id,
+      oauthGrantId: connection.oauthGrantId,
+    });
     return { connectionFound: true, ...result };
   },
 });

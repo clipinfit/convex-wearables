@@ -18,6 +18,7 @@ import {
 import { assertIngestionAllowed } from "./lifecycle";
 import {
   type GarminPushPayload,
+  getGarminUserId,
   normalizeActivity,
   normalizeActivitySamples,
   normalizeBloodPressureDataPoints,
@@ -40,6 +41,7 @@ import {
   normalizeStressDataPoints,
   normalizeUserMetricsDataPoints,
 } from "./providers/garmin";
+import { isProviderApiError } from "./providers/oauth";
 
 const DATA_POINT_BATCH_SIZE = 500;
 const PENDING_GARMIN_PUSH_TTL_MS = 30 * 60 * 1000;
@@ -451,9 +453,8 @@ export const processPushPayload = action({
         const connection = await resolveConnection(ctx, dereg.userId);
         if (!connection) continue;
 
-        await ctx.runMutation(internal.connections.updateStatus, {
+        await ctx.runAction(internal.garminWebhooks.processDeregistration, {
           connectionId: connection._id,
-          status: "revoked",
         });
       }
     }
@@ -478,6 +479,68 @@ export const processPushPayload = action({
       });
     }
 
+    return null;
+  },
+});
+
+/** A delayed ping can refer to a grant that the user has already replaced. */
+export const processDeregistration = internalAction({
+  args: { connectionId: v.id("connections"), attempt: v.optional(v.number()) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const connection = await ctx.runQuery(internal.connections.getById, {
+      connectionId: args.connectionId,
+    });
+    if (!connection || connection.provider !== "garmin" || connection.status !== "active")
+      return null;
+    let accessToken = connection.accessToken;
+    try {
+      if (connection.refreshToken) {
+        const credentials = await ctx.runQuery(internal.providerSettings.getCredentials, {
+          provider: "garmin",
+        });
+        accessToken = await ctx.runAction(internal.oauthActions.ensureValidToken, {
+          connectionId: connection._id,
+          provider: "garmin",
+          clientId: credentials?.clientId,
+          clientSecret: credentials?.clientSecret,
+          updateStatusOnFailure: false,
+          expectedGrant: { oauthGrantId: connection.oauthGrantId },
+        });
+      }
+      if (accessToken && (await getGarminUserId(accessToken)) === connection.providerUserId)
+        return null;
+      // A missing token or a mismatched account cannot confirm the current grant.
+      if (accessToken) throw new Error("Garmin grant returned a different account");
+    } catch (error) {
+      const rejected =
+        isProviderApiError(error) &&
+        ((error.operation === "token_refresh" && (error.status === 400 || error.status === 401)) ||
+          (error.operation === "api_request" && error.status === 401));
+      if (!rejected) {
+        const attempt = args.attempt ?? 0;
+        if (attempt < 3) {
+          await ctx.scheduler.runAfter(
+            30_000 * 4 ** attempt,
+            internal.garminWebhooks.processDeregistration,
+            {
+              connectionId: args.connectionId,
+              attempt: attempt + 1,
+            },
+          );
+        } else {
+          console.warn("Garmin deregistration verification exhausted retries", {
+            connectionId: args.connectionId,
+          });
+        }
+        return null;
+      }
+    }
+    await ctx.runMutation(internal.connections.updateStatus, {
+      connectionId: connection._id,
+      status: "revoked",
+      expectedAuth: { accessToken, oauthGrantId: connection.oauthGrantId },
+    });
     return null;
   },
 });

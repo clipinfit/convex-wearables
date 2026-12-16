@@ -1,4 +1,6 @@
 import { v } from "convex/values";
+import type { Doc } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
 import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { assertIngestionAllowed } from "./lifecycle";
 import { captureOutgoingEvent } from "./outgoingWebhooks";
@@ -190,6 +192,10 @@ export const createConnection = internalMutation({
       // Re-activate and update tokens
       await ctx.db.patch(existing._id, {
         ...args,
+        refreshToken: args.refreshToken,
+        tokenExpiresAt: args.tokenExpiresAt,
+        oauthGrantId: crypto.randomUUID(),
+        tokenRefreshLease: undefined,
         status: "active",
       });
       await captureOutgoingEvent(ctx, {
@@ -205,6 +211,7 @@ export const createConnection = internalMutation({
     }
     const id = await ctx.db.insert("connections", {
       ...args,
+      oauthGrantId: crypto.randomUUID(),
       status: "active",
     });
     await captureOutgoingEvent(ctx, {
@@ -291,7 +298,7 @@ export const updateTokens = internalMutation({
   },
   handler: async (ctx, args) => {
     const { connectionId, ...updates } = args;
-    await ctx.db.patch(connectionId, updates);
+    await ctx.db.patch(connectionId, { ...updates, tokenRefreshLease: undefined });
   },
 });
 
@@ -314,27 +321,50 @@ export const updateStatus = internalMutation({
   args: {
     connectionId: v.id("connections"),
     status: connectionStatus,
+    expectedAuth: v.optional(
+      v.object({
+        accessToken: v.optional(v.string()),
+        oauthGrantId: v.optional(v.string()),
+      }),
+    ),
   },
   handler: async (ctx, args) => {
     const connection = await ctx.db.get(args.connectionId);
-    await ctx.db.patch(args.connectionId, { status: args.status });
-    if (connection && connection.status !== args.status)
-      await captureOutgoingEvent(ctx, {
-        userId: connection.userId,
-        provider: connection.provider,
-        eventType: "connection.status_changed",
-        subjectKind: "connection",
-        subjectId: String(connection._id),
-        idempotencyKey: `connection:${connection._id}:${args.status}:${Date.now()}`,
-        data: {
-          connectionId: String(connection._id),
-          provider: connection.provider,
-          previousStatus: connection.status,
-          status: args.status,
-        },
-      });
+    if (!connection) return;
+    if (
+      args.expectedAuth &&
+      (connection.accessToken !== args.expectedAuth.accessToken ||
+        connection.oauthGrantId !== args.expectedAuth.oauthGrantId ||
+        (connection.tokenRefreshLease !== undefined &&
+          connection.tokenRefreshLease.expiresAt > Date.now()))
+    )
+      return;
+    await setConnectionStatus(ctx, connection, args.status);
   },
 });
+
+export async function setConnectionStatus(
+  ctx: MutationCtx,
+  connection: Doc<"connections">,
+  status: Doc<"connections">["status"],
+): Promise<void> {
+  await ctx.db.patch(connection._id, { status, tokenRefreshLease: undefined });
+  if (connection.status !== status)
+    await captureOutgoingEvent(ctx, {
+      userId: connection.userId,
+      provider: connection.provider,
+      eventType: "connection.status_changed",
+      subjectKind: "connection",
+      subjectId: String(connection._id),
+      idempotencyKey: `connection:${connection._id}:${status}:${Date.now()}`,
+      data: {
+        connectionId: String(connection._id),
+        provider: connection.provider,
+        previousStatus: connection.status,
+        status,
+      },
+    });
+}
 
 /**
  * Update the stored OAuth scope / permissions for a connection.
@@ -368,32 +398,33 @@ export const disconnect = mutation({
       )
       .first();
 
-    if (conn) {
-      await ctx.db.patch(conn._id, {
-        status: "inactive",
-        accessToken: undefined,
-        refreshToken: undefined,
-        tokenExpiresAt: undefined,
-      });
-      await captureOutgoingEvent(ctx, {
-        userId: conn.userId,
-        provider: conn.provider,
-        eventType: "connection.status_changed",
-        subjectKind: "connection",
-        subjectId: String(conn._id),
-        idempotencyKey: `connection:${conn._id}:inactive:${Date.now()}`,
-        data: {
-          connectionId: String(conn._id),
-          provider: conn.provider,
-          previousStatus: conn.status,
-          status: "inactive",
-        },
-      });
-    }
-
+    if (conn) await disconnectConnection(ctx, conn);
     return null;
   },
 });
+
+export const disconnectGrant = internalMutation({
+  args: { connectionId: v.id("connections"), oauthGrantId: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const connection = await ctx.db.get(args.connectionId);
+    if (connection && connection.oauthGrantId === args.oauthGrantId) {
+      await disconnectConnection(ctx, connection);
+    }
+  },
+});
+
+async function disconnectConnection(
+  ctx: MutationCtx,
+  connection: Doc<"connections">,
+): Promise<void> {
+  await ctx.db.patch(connection._id, {
+    accessToken: undefined,
+    refreshToken: undefined,
+    tokenExpiresAt: undefined,
+    tokenRefreshLease: undefined,
+  });
+  await setConnectionStatus(ctx, connection, "inactive");
+}
 
 /**
  * Delete a connection and all associated data sources.

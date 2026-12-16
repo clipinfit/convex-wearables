@@ -638,6 +638,10 @@ describe("garminWebhooks", () => {
 
   it("updates Garmin scopes and revokes connections on deregistration", async () => {
     const t = createTest();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("unauthorized", { status: 401 })),
+    );
 
     await t.run(async (ctx) => {
       await ctx.db.insert("connections", {

@@ -205,6 +205,7 @@ export async function exchangeCodeForTokens(
 export async function refreshAccessToken(
   config: OAuthProviderConfig,
   refreshToken: string,
+  signal?: AbortSignal,
 ): Promise<OAuthTokenResponse> {
   const body = new URLSearchParams({
     grant_type: "refresh_token",
@@ -228,18 +229,46 @@ export async function refreshAccessToken(
     method: "POST",
     headers,
     body: body.toString(),
+    signal,
   });
 
   if (!response.ok) {
-    const text = await response.text();
     throw new ProviderApiError({
-      message: `Token refresh failed (${response.status}): ${text}`,
+      message: `Token refresh failed (${response.status})`,
       operation: "token_refresh",
       status: response.status,
     });
   }
 
-  return (await response.json()) as OAuthTokenResponse;
+  const payload: unknown = await response.json();
+  if (
+    !payload ||
+    typeof payload !== "object" ||
+    !("access_token" in payload) ||
+    typeof payload.access_token !== "string" ||
+    !payload.access_token
+  ) {
+    throw new Error("Invalid OAuth refresh response: missing access_token");
+  }
+  const refreshTokenValue = "refresh_token" in payload ? payload.refresh_token : undefined;
+  const expiresIn = "expires_in" in payload ? payload.expires_in : undefined;
+  if (
+    refreshTokenValue !== undefined &&
+    (typeof refreshTokenValue !== "string" || !refreshTokenValue)
+  ) {
+    throw new Error("Invalid OAuth refresh response: invalid refresh_token");
+  }
+  if (
+    expiresIn !== undefined &&
+    (typeof expiresIn !== "number" || !Number.isFinite(expiresIn) || expiresIn < 0)
+  ) {
+    throw new Error("Invalid OAuth refresh response: invalid expires_in");
+  }
+  return {
+    access_token: payload.access_token,
+    refresh_token: refreshTokenValue,
+    expires_in: expiresIn,
+  };
 }
 
 // ---------------------------------------------------------------------------

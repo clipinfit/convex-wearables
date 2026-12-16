@@ -1,5 +1,35 @@
 # Upgrading and Data Migrations
 
+## Unreleased: OAuth and sync reliability
+
+WHOOP data requests now use the `/developer/v2` API paths. Recovery notifications
+resolve the sleep ID to a cycle ID before fetching recovery. Pulls and webhooks
+use the sleep ID for recovery record identity. Existing historical records are
+not rewritten. Retry retained failed WHOOP receipts or run a pull sync to recover
+missing data. Users whose connection has no WHOOP account ID must reconnect.
+
+Token refresh uses a per-connection database lease. Concurrent actions share the
+stored result. Reconnect and disconnect invalidate older refresh attempts.
+Provider deregistration refreshes expired credentials before making the remote
+request. Garmin deregistration notifications verify the current grant before
+revocation. Temporary verification failures preserve the connection and schedule
+up to three retries; exhausted retries produce an operational warning.
+
+Deploy the component schema and functions together. Two optional connection
+fields, `oauthGrantId` and `tokenRefreshLease`, require no existing-row migration
+or new index. Under this repository's semver policy, these additive fields make
+the release a minor version. This change does not set or publish a version.
+Keep these schema fields if rolling back code after new connections are written.
+Older refresh code does not provide the coordination guarantees of this update.
+
+With outgoing capture enabled, completed and failed sync jobs now emit their
+terminal event in the same transaction as the job update. Duplicate and stale
+completion callbacks cannot change a terminal job. Cancellation retains its
+existing contract and does not emit `sync.failed`. Event idempotency keys now
+include the sync job ID, so a new run of the same date window emits its own events.
+Historical jobs and outbox records are not replayed. Receivers should deduplicate
+by event ID and treat idempotency keys as opaque strings.
+
 ## Version 2.0.0: Move IQ is detected activity
 
 Garmin Move IQ now uses the event category `activity`. Recorded Garmin workouts

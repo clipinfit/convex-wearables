@@ -814,6 +814,16 @@ The component handles the full OAuth 2.0 authorization code flow:
 | `handleCallback` | Exchange code, fetch user info, create connection |
 | `ensureValidToken` | Internal token refresh helper used by sync actions |
 
+Refresh actions coordinate through a database lease and use the current stored
+tokens. Reconnect and disconnect invalidate earlier attempts. A temporary
+provider failure releases the lease without revoking the connection. Tokens
+without an expiry remain usable without a refresh request.
+
+Explicit provider deregistration refreshes expired tokens before the remote
+request. Garmin deregistration notifications check the current grant so a late
+notification cannot revoke a valid reconnection. Temporary verification failures
+schedule up to three retries and preserve the connection.
+
 ## Sync Workflow
 
 The sync workflow runs as a Convex action:
@@ -822,6 +832,11 @@ The sync workflow runs as a Convex action:
 2. **Data fetch** — calls provider API with pagination (e.g., 200 activities per page from Strava)
 3. **Batch storage** — writes events in batches of 50 to stay within Convex's 1-second mutation timeout
 4. **Status tracking** — creates sync job records with status, timestamps, and error details
+
+When outgoing capture is enabled, terminal job updates atomically capture
+`sync.completed` or `sync.failed`. Repeated callbacks do not emit duplicates or
+overwrite terminal state. Each new sync job has its own event identity, including
+when it repeats an earlier date window. Cancellation does not emit a failure event.
 
 Pull providers can re-fetch a trailing window so late provider revisions are not
 missed. Configure a global overlap or provider-specific values when constructing

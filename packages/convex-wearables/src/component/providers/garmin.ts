@@ -1150,6 +1150,24 @@ export function normalizeMCT(mct: GarminMCTSummary): NormalizedMCT {
 // User info
 // ---------------------------------------------------------------------------
 
+export async function getGarminUserId(accessToken: string): Promise<string> {
+  const data = await makeAuthenticatedRequest<unknown>(
+    API_BASE,
+    "/wellness-api/rest/user/id",
+    accessToken,
+  );
+  if (
+    !data ||
+    typeof data !== "object" ||
+    !("userId" in data) ||
+    typeof data.userId !== "string" ||
+    !data.userId
+  ) {
+    throw new Error("Invalid Garmin user ID response");
+  }
+  return data.userId;
+}
+
 export async function getGarminUserInfo(
   accessToken: string,
   _tokenResponse?: unknown,
@@ -1157,13 +1175,8 @@ export async function getGarminUserInfo(
   _credentials?: ProviderCredentials,
 ): Promise<ProviderUserInfo> {
   try {
-    const data = await makeAuthenticatedRequest<{ userId: string }>(
-      API_BASE,
-      "/wellness-api/rest/user/id",
-      accessToken,
-    );
     return {
-      providerUserId: data.userId ?? null,
+      providerUserId: await getGarminUserId(accessToken),
       username: null,
     };
   } catch {

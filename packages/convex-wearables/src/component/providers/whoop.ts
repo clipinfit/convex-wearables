@@ -65,6 +65,7 @@ interface WhoopSleepCollection {
 
 export interface WhoopRecoveryRecord {
   id?: string;
+  sleep_id?: string;
   created_at?: string;
   score_state?: string;
   score?: {
@@ -295,7 +296,7 @@ export function normalizeWhoopSleep(record: WhoopSleep): NormalizedEvent {
 
 export function normalizeWhoopRecovery(
   record: WhoopRecoveryRecord,
-  resourceId = record.id,
+  resourceId = record.sleep_id ?? record.id,
 ): NormalizedDataPoint[] {
   if (record.score_state && record.score_state !== "SCORED") {
     return [];
@@ -414,10 +415,14 @@ async function fetchWhoopWorkouts(
   const startIso = toDateTime(startDate);
   const endIso = toDateTime(endDate);
 
-  const responses = await fetchPaged<WhoopWorkoutCollection>(accessToken, "/v2/activity/workout", {
-    start: startIso,
-    end: endIso,
-  });
+  const responses = await fetchPaged<WhoopWorkoutCollection>(
+    accessToken,
+    "/developer/v2/activity/workout",
+    {
+      start: startIso,
+      end: endIso,
+    },
+  );
 
   for (const res of responses) {
     for (const workout of res.records ?? []) {
@@ -439,10 +444,14 @@ async function fetchWhoopSleep(
   const startIso = toDateTime(startDate);
   const endIso = toDateTime(endDate);
 
-  const responses = await fetchPaged<WhoopSleepCollection>(accessToken, "/v2/activity/sleep", {
-    start: startIso,
-    end: endIso,
-  });
+  const responses = await fetchPaged<WhoopSleepCollection>(
+    accessToken,
+    "/developer/v2/activity/sleep",
+    {
+      start: startIso,
+      end: endIso,
+    },
+  );
 
   for (const res of responses) {
     for (const sleep of res.records ?? []) {
@@ -464,10 +473,14 @@ async function fetchWhoopRecovery(
   const startIso = toDateTime(startDate);
   const endIso = toDateTime(endDate);
 
-  const responses = await fetchPaged<WhoopRecoveryCollection>(accessToken, "/v2/recovery", {
-    start: startIso,
-    end: endIso,
-  });
+  const responses = await fetchPaged<WhoopRecoveryCollection>(
+    accessToken,
+    "/developer/v2/recovery",
+    {
+      start: startIso,
+      end: endIso,
+    },
+  );
 
   for (const res of responses) {
     for (const record of res.records ?? []) {
@@ -484,7 +497,7 @@ export async function fetchWhoopWorkoutById(
 ): Promise<NormalizedEvent> {
   const record = await makeAuthenticatedRequest<WhoopWorkout>(
     API_BASE,
-    `/v2/activity/workout/${encodeURIComponent(resourceId)}`,
+    `/developer/v2/activity/workout/${encodeURIComponent(resourceId)}`,
     accessToken,
   );
   return normalizeWhoopWorkout(record);
@@ -496,7 +509,7 @@ export async function fetchWhoopSleepById(
 ): Promise<NormalizedEvent> {
   const record = await makeAuthenticatedRequest<WhoopSleep>(
     API_BASE,
-    `/v2/activity/sleep/${encodeURIComponent(resourceId)}`,
+    `/developer/v2/activity/sleep/${encodeURIComponent(resourceId)}`,
     accessToken,
   );
   return normalizeWhoopSleep(record);
@@ -506,9 +519,25 @@ export async function fetchWhoopRecoveryById(
   accessToken: string,
   resourceId: string,
 ): Promise<NormalizedDataPoint[]> {
+  // WHOOP recovery notifications identify a sleep, while the API is keyed by cycle.
+  const sleep = await makeAuthenticatedRequest<unknown>(
+    API_BASE,
+    `/developer/v2/activity/sleep/${encodeURIComponent(resourceId)}`,
+    accessToken,
+  );
+  if (
+    !sleep ||
+    typeof sleep !== "object" ||
+    !("cycle_id" in sleep) ||
+    typeof sleep.cycle_id !== "number" ||
+    !Number.isSafeInteger(sleep.cycle_id) ||
+    sleep.cycle_id <= 0
+  ) {
+    throw new Error("WHOOP recovery sleep has no valid cycle_id; retry the notification");
+  }
   const record = await makeAuthenticatedRequest<WhoopRecoveryRecord>(
     API_BASE,
-    `/v2/recovery/${encodeURIComponent(resourceId)}`,
+    `/developer/v2/cycle/${sleep.cycle_id}/recovery`,
     accessToken,
   );
   return normalizeWhoopRecovery(record, resourceId);
@@ -518,7 +547,7 @@ async function fetchWhoopBodyMeasurement(accessToken: string): Promise<Normalize
   try {
     const measurement = await makeAuthenticatedRequest<WhoopBodyMeasurement>(
       API_BASE,
-      "/v2/user/measurement/body",
+      "/developer/v2/user/measurement/body",
       accessToken,
     );
     return normalizeBodyMeasurement(measurement);
@@ -612,7 +641,7 @@ async function fetchWhoopUserInfo(accessToken: string): Promise<ProviderUserInfo
   try {
     const profile = await makeAuthenticatedRequest<{ user_id?: string | number; email?: string }>(
       API_BASE,
-      "/v2/user/profile/basic",
+      "/developer/v2/user/profile/basic",
       accessToken,
     );
     return {

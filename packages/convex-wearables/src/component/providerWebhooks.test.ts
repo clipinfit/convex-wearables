@@ -347,7 +347,7 @@ describe("providerWebhooks", () => {
       });
     });
     const fetchMock = vi.fn(async (url: string) => {
-      expect(url).toBe("https://api.prod.whoop.com/v2/activity/workout/workout-uuid");
+      expect(url).toBe("https://api.prod.whoop.com/developer/v2/activity/workout/workout-uuid");
       return new Response(
         JSON.stringify({
           id: "workout-uuid",
@@ -374,5 +374,64 @@ describe("providerWebhooks", () => {
       externalId: "whoop-workout-workout-uuid",
       heartRateAvg: 145,
     });
+  });
+  it("stores and deletes WHOOP recovery by sleep ID across webhook retries", async () => {
+    const t = createWebhookTest();
+    const receiptId = await t.run(async (ctx) => {
+      const connectionId = await ctx.db.insert("connections", {
+        userId: "recovery-user",
+        provider: "whoop",
+        providerUserId: "99",
+        accessToken: "token",
+        tokenExpiresAt: Date.now() + 3_600_000,
+        status: "active",
+      });
+      await ctx.db.insert("providerSettings", {
+        provider: "whoop",
+        isEnabled: true,
+        clientId: "client",
+        clientSecret: "secret",
+      });
+      return ctx.db.insert("providerWebhookReceipts", {
+        provider: "whoop",
+        idempotencyKey: "recovery-update",
+        eventType: "recovery.updated",
+        providerUserId: "99",
+        resourceId: "sleep-uuid",
+        payloadJson: "{}",
+        payloadDigest: "digest",
+        receivedAt: Date.now(),
+        expiresAt: Date.now() + 60_000,
+        status: "pending",
+        attempt: 0,
+        connectionId,
+      });
+    });
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "https://api.prod.whoop.com/developer/v2/activity/sleep/sleep-uuid")
+        return Response.json({ cycle_id: 123 });
+      expect(url).toBe("https://api.prod.whoop.com/developer/v2/cycle/123/recovery");
+      return Response.json({
+        sleep_id: "sleep-uuid",
+        created_at: "2026-10-20T08:00:00Z",
+        score_state: "SCORED",
+        score: { recovery_score: 80, resting_heart_rate: 55 },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await t.action(internal.providerWebhooks.processReceipt, { receiptId });
+    await t.action(internal.providerWebhooks.processReceipt, { receiptId });
+    const points = await t.run((ctx) => ctx.db.query("dataPoints").collect());
+    expect(points).toHaveLength(2);
+    expect(
+      points.every((point) => point.externalId?.startsWith("whoop-recovery-sleep-uuid-")),
+    ).toBe(true);
+    await t.run((ctx) => ctx.db.patch(receiptId, { eventType: "recovery.deleted" }));
+    expect(await t.action(internal.providerWebhooks.processReceipt, { receiptId })).toEqual({
+      code: "deleted",
+      records: 2,
+    });
+    expect(await t.run((ctx) => ctx.db.query("dataPoints").collect())).toHaveLength(0);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 });

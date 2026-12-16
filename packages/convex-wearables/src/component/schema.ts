@@ -150,6 +150,8 @@ export default defineSchema({
     accessToken: v.optional(v.string()),
     refreshToken: v.optional(v.string()),
     tokenExpiresAt: v.optional(v.number()), // unix ms
+    oauthGrantId: v.optional(v.string()),
+    tokenRefreshLease: v.optional(v.object({ owner: v.string(), expiresAt: v.number() })),
     scope: v.optional(v.string()),
     status: connectionStatus,
     lastSyncedAt: v.optional(v.number()), // unix ms

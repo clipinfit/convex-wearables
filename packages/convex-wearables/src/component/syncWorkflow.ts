@@ -20,6 +20,7 @@ import type {
   NormalizedEvent,
 } from "./providers/types";
 import { providerName } from "./schema";
+import { setSyncJobStatus } from "./syncJobs";
 import { durableWorkflow } from "./workflowManager";
 
 const EVENT_BATCH_SIZE = 50;
@@ -268,7 +269,7 @@ export const requestConnectionSync = internalMutation({
       eventType: "sync.started",
       subjectKind: "sync",
       subjectId: String(syncJobId),
-      idempotencyKey: `sync:${idempotencyKey}:started`,
+      idempotencyKey: `sync:${syncJobId}:started`,
       data: {
         syncJobId: String(syncJobId),
         provider: connection.provider,
@@ -338,9 +339,11 @@ export const fetchSyncPhaseBatch = internalAction({
       throw new Error(`Provider "${job.provider}" is not implemented`);
     }
 
+    let accessToken: string | undefined;
     try {
-      const accessToken = await ctx.runAction(internal.oauthActions.ensureValidToken, {
+      const validToken: string = await ctx.runAction(internal.oauthActions.ensureValidToken, {
         connectionId: connection._id,
+        expectedGrant: { oauthGrantId: connection.oauthGrantId },
         provider: connection.provider,
         accessToken: connection.accessToken ?? "",
         refreshToken: connection.refreshToken,
@@ -350,6 +353,7 @@ export const fetchSyncPhaseBatch = internalAction({
         subscriptionKey: credentials.subscriptionKey,
       });
 
+      accessToken = validToken;
       const offset = Number(args.cursor ?? "0");
       const startDate = job.windowStart ?? Date.now() - DEFAULT_SYNC_WINDOW_HOURS * 60 * 60 * 1000;
       const endDate = job.windowEnd ?? Date.now();
@@ -357,7 +361,7 @@ export const fetchSyncPhaseBatch = internalAction({
       if (args.phase === "events") {
         const all = sortEvents(
           providerDef.fetchEvents
-            ? await providerDef.fetchEvents(accessToken, startDate, endDate, credentials)
+            ? await providerDef.fetchEvents(validToken, startDate, endDate, credentials)
             : [],
         );
         const batch = all.slice(offset, offset + EVENT_BATCH_SIZE);
@@ -372,7 +376,7 @@ export const fetchSyncPhaseBatch = internalAction({
       if (args.phase === "dataPoints") {
         const all = sortDataPoints(
           providerDef.fetchDataPoints
-            ? await providerDef.fetchDataPoints(accessToken, startDate, endDate, credentials)
+            ? await providerDef.fetchDataPoints(validToken, startDate, endDate, credentials)
             : [],
         );
         const batch = all.slice(offset, offset + DATA_POINT_BATCH_SIZE);
@@ -386,7 +390,7 @@ export const fetchSyncPhaseBatch = internalAction({
 
       const all = sortSummaries(
         providerDef.fetchDailySummaries
-          ? await providerDef.fetchDailySummaries(accessToken, startDate, endDate, credentials)
+          ? await providerDef.fetchDailySummaries(validToken, startDate, endDate, credentials)
           : [],
       );
       const batch = all.slice(offset, offset + SUMMARY_BATCH_SIZE);
@@ -401,6 +405,7 @@ export const fetchSyncPhaseBatch = internalAction({
         await ctx.runMutation(internal.connections.updateStatus, {
           connectionId: connection._id,
           status: "expired",
+          expectedAuth: { accessToken, oauthGrantId: connection.oauthGrantId },
         });
       }
       throw error;
@@ -578,44 +583,37 @@ export const runConnectionSync = durableWorkflow.define({
 export const handleConnectionSyncComplete = internalMutation({
   args: {
     workflowId: v.string(),
-    result: v.any(),
-    context: v.object({
-      syncJobId: v.id("syncJobs"),
-    }),
+    result: v.union(
+      v.object({
+        kind: v.literal("success"),
+        returnValue: v.object({ recordsProcessed: v.number() }),
+      }),
+      v.object({ kind: v.literal("canceled") }),
+      v.object({ kind: v.literal("failed"), error: v.string() }),
+    ),
+    context: v.object({ syncJobId: v.id("syncJobs") }),
   },
   handler: async (ctx, args) => {
-    const job = await ctx.db.get(args.context.syncJobId);
-    if (!job) return;
-
-    if (args.result.kind === "success") {
-      const returnValue = (args.result.returnValue ?? {}) as { recordsProcessed?: number };
-      await ctx.db.patch(job._id, {
-        status: "completed",
-        completedAt: Date.now(),
-        recordsProcessed: returnValue.recordsProcessed ?? job.recordsProcessed ?? 0,
-        workflowId: args.workflowId,
-        lastHeartbeatAt: Date.now(),
-      });
-      return;
-    }
-
-    if (args.result.kind === "canceled") {
-      await ctx.db.patch(job._id, {
-        status: "canceled",
-        completedAt: Date.now(),
-        workflowId: args.workflowId,
-        lastHeartbeatAt: Date.now(),
-      });
-      return;
-    }
-
-    await ctx.db.patch(job._id, {
-      status: "failed",
-      completedAt: Date.now(),
-      error: args.result.error,
+    const common = {
+      jobId: args.context.syncJobId,
       workflowId: args.workflowId,
       lastHeartbeatAt: Date.now(),
-    });
+    };
+    switch (args.result.kind) {
+      case "success":
+        await setSyncJobStatus(ctx, {
+          ...common,
+          status: "completed",
+          recordsProcessed: args.result.returnValue.recordsProcessed,
+        });
+        return;
+      case "canceled":
+        await setSyncJobStatus(ctx, { ...common, status: "canceled" });
+        return;
+      case "failed":
+        await setSyncJobStatus(ctx, { ...common, status: "failed", error: args.result.error });
+        return;
+    }
   },
 });
 

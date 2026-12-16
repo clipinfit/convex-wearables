@@ -12,6 +12,16 @@ The main sync workflow runs as a Convex action. At a high level it:
 3. writes events, time-series points, and summaries in batches
 4. records sync job state and errors
 
+Token refresh uses a database lease for each connection. Concurrent actions reuse
+the stored refresh result. Reconnect and disconnect invalidate older attempts.
+Transient refresh failures leave the connection available for retry. Providers
+that issue tokens without an expiry do not require a refresh request.
+
+Explicit provider deregistration refreshes expired credentials before calling
+the provider. Garmin deregistration notifications verify the current grant.
+Temporary verification failures preserve the connection and schedule up to three
+retries. An operational warning records exhausted retries.
+
 ## Cron-based sync
 
 Set up a Convex cron to sync active connections periodically:
@@ -51,6 +61,11 @@ The component tracks sync activity in `syncJobs`, including:
 - cursor or pagination progress
 - records processed
 - workflow identifiers
+
+With outgoing event capture enabled, completion and failure update the job and
+capture `sync.completed` or `sync.failed` in the same transaction. Duplicate or
+late callbacks cannot overwrite a terminal job. Cancellation does not emit a
+failure event. A new job for the same date window emits its own events.
 
 Use the client API to query recent jobs for a user:
 
