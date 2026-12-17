@@ -26,7 +26,7 @@ OAuth grant changed or another connection of the same provider already uses the
 ID. A failed repair does not fail the sync or change the connection status; the
 next sync tries again. Polar and Withings return the user ID only in the OAuth
 token response, so a connection from those providers without an ID must
-reconnect. A reconnect replaces the stored identity.
+reconnect.
 
 Explicit provider deregistration refreshes expired credentials before calling
 the provider. Garmin deregistration notifications verify the current grant.

@@ -192,10 +192,6 @@ export const createConnection = internalMutation({
       // Re-activate and update tokens
       await ctx.db.patch(existing._id, {
         ...args,
-        // A new grant can belong to another provider account. Replace the stored
-        // identity, so an unresolved profile leaves it empty for sync repair.
-        providerUserId: args.providerUserId,
-        providerUsername: args.providerUsername,
         refreshToken: args.refreshToken,
         tokenExpiresAt: args.tokenExpiresAt,
         oauthGrantId: crypto.randomUUID(),
