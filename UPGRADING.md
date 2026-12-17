@@ -37,13 +37,20 @@ produces, so some values written by 2.1.0 stay:
 - **Daily summaries.** A Withings daily summary keeps a `sleepEfficiency` or
   `bodyTemperature` value that 2.1.0 derived from the old mapping when the new
   mapping produces no value for that field.
-- **Measure points.** Points written by 2.1.0 keep their old series type. Find
-  them by the external ID suffix `:155` (stored as `withings_metabolic_age`) or
-  `:12` (stored as `body_temperature`).
+- **Measure points.** Points written by 2.1.0 keep their old series type. In
+  storage they carry the external ID suffix `:155` (stored as
+  `withings_metabolic_age`) or `:12` (stored as `body_temperature`). Public
+  time-series reads do not return `externalId`, so an app cannot filter these
+  points one by one: a type 12 reading and a valid type 71 reading look the
+  same through the API.
 
 The component has no public API to delete or clear a single event, point, or
-summary field. Exclude the affected rows when you read them, or, for a clean
-history, remove the user's data with `deleteAllUserData` and sync again.
+summary field. Workout and sleep reads return `externalId`, so an app can
+exclude the affected events when it reads them. For a clean Withings history,
+call `startProviderDataDeletion` with `provider: "withings"`. It removes all
+Withings data for the user, including the Withings connection. Wait until the
+operation completes, ask the user to connect Withings again, and then sync the
+history that Withings still provides.
 
 ## Version 2.1.0: New providers, webhook hardening, and sync reliability
 
