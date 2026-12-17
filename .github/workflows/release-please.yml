@@ -25,6 +25,9 @@ jobs:
           manifest-file: .release-please-manifest.json
 
       # Name the pending UPGRADING.md sections after the release version.
+      # `always-update` rebuilds the release PR from `main` on every run, so
+      # this step also sees notes added by commits that do not change the
+      # release notes, and a rerun repairs a failed push.
       - name: Checkout release PR branch
         if: ${{ steps.release.outputs.pr }}
         uses: actions/checkout@v4

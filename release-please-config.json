@@ -3,6 +3,7 @@
   "release-type": "node",
   "include-component-in-tag": false,
   "include-v-in-tag": true,
+  "always-update": true,
   "bootstrap-sha": "4d53554a06ed2730fc5a2f6f487982aae5fdb586",
   "packages": {
     "packages/convex-wearables": {
