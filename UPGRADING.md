@@ -1,6 +1,6 @@
 # Upgrading and Data Migrations
 
-## Unreleased: Provider user ID repair
+## Version 2.1.1: Provider user ID repair
 
 Pull syncs now repair a connection that was stored without a provider user ID.
 This can happen when the provider profile request fails during the OAuth
@@ -20,7 +20,7 @@ No schema change, migration, or host change is needed. The 2.1.0 note that
 WHOOP connections without an account ID must reconnect now applies only when
 the repair does not succeed, for example when the profile request keeps failing.
 
-## Unreleased: Withings mapping fixes
+## Version 2.1.1: Withings mapping fixes
 
 These fixes correct how Withings data is classified. They need no schema change
 and no migration. Only data written by 2.1.0 from Withings is affected.
