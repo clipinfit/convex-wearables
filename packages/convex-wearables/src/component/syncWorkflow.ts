@@ -8,7 +8,8 @@
 
 import { v } from "convex/values";
 import { api, internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { ActionCtx } from "./_generated/server";
 import { action, internalAction, internalMutation } from "./_generated/server";
 import { assertIngestionAllowed } from "./lifecycle";
 import { captureOutgoingEvent } from "./outgoingWebhooks";
@@ -18,6 +19,8 @@ import type {
   NormalizedDailySummary,
   NormalizedDataPoint,
   NormalizedEvent,
+  ProviderAdapter,
+  ProviderCredentials,
 } from "./providers/types";
 import { providerName } from "./schema";
 import { setSyncJobStatus } from "./syncJobs";
@@ -300,6 +303,43 @@ export const requestConnectionSync = internalMutation({
   },
 });
 
+/**
+ * Best-effort repair for a connection that was stored without a provider user
+ * ID, for example because the profile request failed during the OAuth
+ * callback. Webhooks are matched by that ID. A failure never fails the sync.
+ */
+async function repairMissingProviderIdentity(
+  ctx: ActionCtx,
+  args: {
+    connection: Doc<"connections">;
+    providerDef: ProviderAdapter;
+    accessToken: string;
+    credentials: ProviderCredentials;
+  },
+): Promise<void> {
+  try {
+    const info = await args.providerDef.getUserInfo(
+      args.accessToken,
+      undefined,
+      args.connection.userId,
+      args.credentials,
+    );
+    if (!info.providerUserId) return;
+    await ctx.runMutation(internal.connections.repairProviderIdentity, {
+      connectionId: args.connection._id,
+      oauthGrantId: args.connection.oauthGrantId,
+      providerUserId: info.providerUserId,
+      providerUsername: info.username ?? undefined,
+    });
+  } catch (error) {
+    console.warn(
+      `[convex-wearables] Could not repair the ${args.connection.provider} provider user ID: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+}
+
 export const fetchSyncPhaseBatch = internalAction({
   args: {
     syncJobId: v.id("syncJobs"),
@@ -354,6 +394,14 @@ export const fetchSyncPhaseBatch = internalAction({
       });
 
       accessToken = validToken;
+      if (args.phase === "events" && args.cursor === undefined && !connection.providerUserId) {
+        await repairMissingProviderIdentity(ctx, {
+          connection,
+          providerDef,
+          accessToken: validToken,
+          credentials,
+        });
+      }
       const offset = Number(args.cursor ?? "0");
       const startDate = job.windowStart ?? Date.now() - DEFAULT_SYNC_WINDOW_HOURS * 60 * 60 * 1000;
       const endDate = job.windowEnd ?? Date.now();
