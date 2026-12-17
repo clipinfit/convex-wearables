@@ -9,9 +9,16 @@ receive webhook data.
 
 On the first batch of a sync, the component requests the provider profile one
 time with the valid token and stores the missing ID. It writes only empty
-fields. It skips the repair when the OAuth grant changed or when another
-connection of the same provider already uses the ID. A failed repair does not
-fail the sync or change the connection status.
+fields of an active connection. It skips the repair when the OAuth grant
+changed or when another connection of the same provider already uses the ID. A
+failed repair does not fail the sync or change the connection status. The
+repair needs a provider that returns the profile for an access token. Polar and
+Withings return the user ID only in the OAuth token response, so those
+connections still need a reconnect.
+
+A reconnect now replaces the stored provider user ID and username. Before, a
+reconnect whose profile request failed kept the identity of the earlier grant,
+which can belong to another provider account.
 
 No schema change, migration, or host change is needed. The 2.1.0 note that
 WHOOP connections without an account ID must reconnect now applies only when

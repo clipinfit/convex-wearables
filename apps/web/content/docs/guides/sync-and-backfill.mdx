@@ -19,11 +19,14 @@ that issue tokens without an expiry do not require a refresh request.
 
 A connection can be stored without a provider user ID, for example when the
 provider profile request fails during the OAuth callback. Live webhooks are
-matched by that ID. The next pull sync requests the profile one time with the
-valid token and stores the missing ID. The repair writes only empty fields. It
-is skipped when the OAuth grant changed or another connection of the same
-provider already uses the ID. A failed repair does not fail the sync or change
-the connection status; the next sync tries again.
+matched by that ID. When the provider can return the profile for an access
+token, the next pull sync requests it one time and stores the missing ID. The
+repair writes only empty fields of an active connection. It is skipped when the
+OAuth grant changed or another connection of the same provider already uses the
+ID. A failed repair does not fail the sync or change the connection status; the
+next sync tries again. Polar and Withings return the user ID only in the OAuth
+token response, so a connection from those providers without an ID must
+reconnect. A reconnect replaces the stored identity.
 
 Explicit provider deregistration refreshes expired credentials before calling
 the provider. Garmin deregistration notifications verify the current grant.

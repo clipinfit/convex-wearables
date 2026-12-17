@@ -192,6 +192,10 @@ export const createConnection = internalMutation({
       // Re-activate and update tokens
       await ctx.db.patch(existing._id, {
         ...args,
+        // A new grant can belong to another provider account. Replace the stored
+        // identity, so an unresolved profile leaves it empty for sync repair.
+        providerUserId: args.providerUserId,
+        providerUsername: args.providerUsername,
         refreshToken: args.refreshToken,
         tokenExpiresAt: args.tokenExpiresAt,
         oauthGrantId: crypto.randomUUID(),
@@ -345,9 +349,9 @@ export const updateStatus = internalMutation({
 
 /**
  * Fill a provider identity that was not stored when the connection was made.
- * Only empty fields are written. The repair is skipped when the OAuth grant
- * has changed, or when another connection of the same provider already uses
- * the provider user ID.
+ * Only empty fields of an active connection are written. The repair is skipped
+ * when the OAuth grant has changed, or when another connection of the same
+ * provider already uses the provider user ID.
  */
 export const repairProviderIdentity = internalMutation({
   args: {
@@ -359,7 +363,7 @@ export const repairProviderIdentity = internalMutation({
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const connection = await ctx.db.get(args.connectionId);
-    if (!connection || connection.providerUserId) return false;
+    if (!connection || connection.status !== "active" || connection.providerUserId) return false;
     if (connection.oauthGrantId !== args.oauthGrantId) return false;
 
     const owner = await ctx.db

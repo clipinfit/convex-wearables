@@ -91,6 +91,48 @@ describe("repairProviderIdentity", () => {
   });
 });
 
+describe("identity repair lifecycle", () => {
+  it("skips the repair when the connection is no longer active", async () => {
+    const t = convexTest(schema, modules);
+    const connectionId = await insertWhoopConnection(t, { oauthGrantId: "grant-1" });
+    await t.run((ctx) => ctx.db.patch(connectionId, { status: "inactive" }));
+
+    const repaired = await t.mutation(internal.connections.repairProviderIdentity, {
+      connectionId,
+      oauthGrantId: "grant-1",
+      providerUserId: "42",
+    });
+
+    expect(repaired).toBe(false);
+    const connection = await t.run((ctx) => ctx.db.get(connectionId));
+    expect(connection?.providerUserId).toBeUndefined();
+  });
+
+  it("clears a repaired identity when a reconnect resolves no profile", async () => {
+    const t = convexTest(schema, modules);
+    const connectionId = await insertWhoopConnection(t, { oauthGrantId: "grant-1" });
+    await t.mutation(internal.connections.repairProviderIdentity, {
+      connectionId,
+      oauthGrantId: "grant-1",
+      providerUserId: "42",
+      providerUsername: "old@example.com",
+    });
+
+    await t.mutation(internal.connections.createConnection, {
+      userId: "user-1",
+      provider: "whoop",
+      accessToken: "new-token",
+      refreshToken: "new-refresh",
+      tokenExpiresAt: Date.now() + 3_600_000,
+    });
+
+    const connection = await t.run((ctx) => ctx.db.get(connectionId));
+    expect(connection?.providerUserId).toBeUndefined();
+    expect(connection?.providerUsername).toBeUndefined();
+    expect(connection?.oauthGrantId).not.toBe("grant-1");
+  });
+});
+
 describe("pull sync identity repair", () => {
   async function setupSync(t: ReturnType<typeof convexTest>, connectionId: Id<"connections">) {
     await t.mutation(internal.providerSettings.upsertCredentials, {
