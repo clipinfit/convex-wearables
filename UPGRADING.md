@@ -1,5 +1,57 @@
 # Upgrading and Data Migrations
 
+## Unreleased: Withings mapping fixes
+
+These fixes correct how Withings data is classified. They need no schema change
+and no migration. Only data written by 2.1.0 from Withings is affected.
+
+- **Measure types.** Withings type 155 is vascular age. It now writes
+  `cardiovascular_age` instead of `withings_metabolic_age`. Type 227 (metabolic
+  age) now writes `withings_metabolic_age`. Type 12 is a generic temperature
+  that can be an environmental reading, so it no longer writes
+  `body_temperature`. Type 71 still writes `body_temperature`.
+- **Workout categories.** The category table now follows the Withings OpenAPI
+  reference. 2.1.0 used a wrong table for most categories. For example, it
+  stored badminton (15) as `strength_training`, yoga (28) as `snowboarding`, and
+  Pilates (19) as `dance`. Category 128 ("no activity") no longer creates a
+  workout; 2.1.0 stored it as `golf`.
+- **Sleep.** Sleep states 4 and 5 (sleep without stage detail) now write the
+  `asleep` stage, and state 15 writes `awake`. Before, these intervals were
+  dropped. `sleep_score` is no longer used as sleep efficiency when
+  `sleep_efficiency` is missing.
+
+Existing rows are not rewritten. A pull sync over the affected range patches
+Withings workouts, sleep sessions, and daily summaries in place, because their
+external IDs do not change. A patch only sets the fields that the new mapping
+produces, so some values written by 2.1.0 stay:
+
+- **`golf` workouts.** 2.1.0 wrote every Withings category 128 ("no activity")
+  record as `golf`, and stored real golf (27) as `alpine_skiing`. Collect the
+  external IDs of Withings `golf` workouts **before** the first sync with this
+  version: all of them come from category 128. After that sync, real golf
+  workouts also have type `golf`, so the type no longer identifies the wrong
+  rows; check the original Withings category before you treat a row as wrong.
+- **Sleep efficiency.** A sleep session that 2.1.0 gave a
+  `sleepEfficiencyScore` from `sleep_score` keeps that value when the source has
+  no `sleep_efficiency`.
+- **Daily summaries.** A Withings daily summary keeps a `sleepEfficiency` or
+  `bodyTemperature` value that 2.1.0 derived from the old mapping when the new
+  mapping produces no value for that field.
+- **Measure points.** Points written by 2.1.0 keep their old series type. In
+  storage they carry the external ID suffix `:155` (stored as
+  `withings_metabolic_age`) or `:12` (stored as `body_temperature`). Public
+  time-series reads do not return `externalId`, so an app cannot filter these
+  points one by one: a type 12 reading and a valid type 71 reading look the
+  same through the API.
+
+The component has no public API to delete or clear a single event, point, or
+summary field. Workout and sleep reads return `externalId`, so an app can
+exclude the affected events when it reads them. For a clean Withings history,
+call `startProviderDataDeletion` with `provider: "withings"`. It removes all
+Withings data for the user, including the Withings connection. Wait until the
+operation completes, ask the user to connect Withings again, and then sync the
+history that Withings still provides.
+
 ## Version 2.1.0: New providers, webhook hardening, and sync reliability
 
 ### New cloud providers (`oura`, `ultrahuman`, `google_health`, `withings`)

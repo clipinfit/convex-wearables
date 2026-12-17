@@ -102,53 +102,142 @@ export interface WithingsDailyActivity {
   intense?: number;
 }
 
+// Withings `getworkouts` categories from the Withings OpenAPI reference.
+// Category 128 marks "no activity" and is not a workout; unknown
+// categories map to "other".
 const WITHINGS_WORKOUT_CATEGORY_MAP: Record<number, string> = {
   1: "walking",
   2: "running",
   3: "hiking",
-  4: "ice_skating",
-  5: "cycling",
+  4: "skating",
+  5: "bmx",
   6: "cycling",
   7: "swimming",
   8: "surfing",
   9: "kitesurfing",
   10: "windsurfing",
-  11: "tennis",
-  12: "table_tennis",
-  13: "squash",
-  14: "badminton",
-  15: "strength_training",
-  16: "cardio_training",
-  17: "martial_arts",
-  18: "boxing",
-  19: "dance",
+  11: "bodyboarding",
+  12: "tennis",
+  13: "table_tennis",
+  14: "squash",
+  15: "badminton",
+  16: "strength_training",
+  17: "fitness",
+  18: "elliptical",
+  19: "pilates",
   20: "basketball",
   21: "soccer",
-  22: "hockey",
+  22: "american_football",
   23: "rugby",
   24: "volleyball",
-  25: "baseball",
-  26: "handball",
-  27: "alpine_skiing",
-  28: "snowboarding",
-  29: "rowing",
-  30: "aerobics",
-  31: "elliptical",
-  32: "pilates",
-  33: "yoga",
-  34: "indoor_cycling",
-  35: "treadmill",
+  25: "water_polo",
+  26: "horseback_riding",
+  27: "golf",
+  28: "yoga",
+  29: "dance",
+  30: "boxing",
+  31: "fencing",
+  32: "wrestling",
+  33: "martial_arts",
+  34: "alpine_skiing",
+  35: "snowboarding",
   36: "other",
-  128: "golf",
-  187: "rock_climbing",
-  190: "horseback_riding",
-  191: "motorcycling",
-  192: "kayaking",
-  193: "canoeing",
-  195: "stand_up_paddleboarding",
-  307: "cross_country_skiing",
-  308: "multisport",
+  187: "rowing",
+  188: "zumba",
+  191: "baseball",
+  192: "handball",
+  193: "hockey",
+  194: "ice_hockey",
+  195: "rock_climbing",
+  196: "ice_skating",
+  272: "multisport",
+  306: "indoor_walking",
+  307: "treadmill",
+  308: "indoor_cycling",
+  455: "stand_up_paddleboarding",
+  456: "padel",
+  457: "gaming",
+  490: "beach_volleyball",
+  491: "stair_climbing",
+  492: "skateboarding",
+  493: "parkour",
+  494: "kayaking",
+  495: "canoeing",
+  496: "sailing",
+  497: "fishing",
+  498: "trail_running",
+  499: "snowshoeing",
+  500: "paintball",
+  501: "archery",
+  502: "diving",
+  503: "baseball_training",
+  504: "biathlon",
+  505: "bocce",
+  506: "petanque",
+  507: "paragliding",
+  508: "frisbee",
+  509: "skydiving",
+  510: "pickleball",
+  511: "cornhole",
+  512: "dodgeball",
+  513: "ultimate_frisbee",
+  514: "teqball",
+  515: "wheelchair",
+  516: "wheelchair",
+  517: "athletics",
+  518: "track_cycling",
+  519: "pentathlon",
+  520: "sport_shooting",
+  521: "triathlon",
+  522: "diving",
+  523: "mountain_biking",
+  524: "gravel_cycling",
+  525: "e_biking",
+  526: "e_mountain_biking",
+  527: "handcycling",
+  528: "velomobile",
+  529: "backcountry_skiing",
+  530: "cross_country_skiing",
+  531: "roller_skiing",
+  532: "racquetball",
+  534: "dance",
+  535: "muay_thai",
+  536: "taekwondo",
+  537: "judo",
+  538: "trampoline",
+  539: "standing_frame",
+  540: "seated_strength_training",
+  541: "seated_cardio_training",
+  542: "walking",
+  543: "walking",
+  544: "dance",
+  545: "chores",
+  546: "crossfit",
+  547: "indoor_cycling",
+  548: "cricket",
+  549: "dance",
+  550: "cardio_training",
+  551: "meditation",
+  552: "stretching",
+  553: "chores",
+  554: "chores",
+  555: "public_speaking",
+  556: "spikeball",
+  557: "lacrosse",
+  558: "walking",
+  559: "walking",
+  560: "breathing_exercise",
+  561: "balance_training",
+  562: "walking",
+  563: "walking",
+  564: "bowling",
+  565: "laser_tag",
+  566: "nordic_walking",
+  567: "sumo_wrestling",
+  568: "chores",
 };
+
+const WITHINGS_NO_ACTIVITY_CATEGORY = 128;
 
 const WITHINGS_MEASURE_TYPE_MAP: Record<
   number,
@@ -162,7 +251,6 @@ const WITHINGS_MEASURE_TYPE_MAP: Record<
   9: { seriesType: "blood_pressure_diastolic" },
   10: { seriesType: "blood_pressure_systolic" },
   11: { seriesType: "heart_rate" },
-  12: { seriesType: "body_temperature" },
   54: { seriesType: "oxygen_saturation" },
   71: { seriesType: "body_temperature" },
   73: { seriesType: "skin_temperature" },
@@ -171,12 +259,17 @@ const WITHINGS_MEASURE_TYPE_MAP: Record<
   88: { seriesType: "bone_mass" },
   91: { seriesType: "withings_pulse_wave_velocity" },
   123: { seriesType: "vo2_max" },
-  155: { seriesType: "withings_metabolic_age" },
+  155: { seriesType: "cardiovascular_age" },
+  227: { seriesType: "withings_metabolic_age" },
 };
 
-function mapWithingsSleepState(state: number): "awake" | "light" | "deep" | "rem" | null {
+// Sleep v2 `get` states. 4 and 5 are sleep without stage detail; 15 is awake.
+function mapWithingsSleepState(
+  state: number,
+): "awake" | "light" | "deep" | "rem" | "asleep" | null {
   switch (state) {
     case 0:
+    case 15:
       return "awake";
     case 1:
       return "light";
@@ -184,6 +277,9 @@ function mapWithingsSleepState(state: number): "awake" | "light" | "deep" | "rem
       return "deep";
     case 3:
       return "rem";
+    case 4:
+    case 5:
+      return "asleep";
     default:
       return null;
   }
@@ -299,7 +395,8 @@ export function normalizeWithingsMeasureGroup(group: WithingsMeasureGroup): Norm
   return points;
 }
 
-export function normalizeWithingsWorkout(workout: WithingsWorkout): NormalizedEvent {
+export function normalizeWithingsWorkout(workout: WithingsWorkout): NormalizedEvent | null {
+  if (workout.category === WITHINGS_NO_ACTIVITY_CATEGORY) return null;
   const startDatetime = workout.startdate * 1000;
   const endDatetime = workout.enddate * 1000;
   const durationSeconds = Math.max(workout.enddate - workout.startdate, 0);
@@ -360,12 +457,13 @@ export function normalizeWithingsSleep(
     externalId: `withings-sleep-${summary.id ?? `${summary.startdate}-${summary.enddate}`}`,
     sleepTotalDurationMinutes: toMin(data.total_sleep_time),
     sleepTimeInBedMinutes: toMin(data.total_timeinbed) ?? Math.floor(durationSeconds / 60),
+    // sleep_efficiency is a 0–1 ratio. sleep_score is a different measure.
     sleepEfficiencyScore:
       data.sleep_efficiency != null
         ? data.sleep_efficiency <= 1
           ? Math.round(data.sleep_efficiency * 100)
           : data.sleep_efficiency
-        : data.sleep_score,
+        : undefined,
     sleepDeepMinutes: toMin(data.deepsleepduration),
     sleepLightMinutes: toMin(data.lightsleepduration),
     sleepRemMinutes: toMin(data.remsleepduration),
@@ -498,7 +596,9 @@ export const withingsProvider: ProviderAdapter = {
       }).catch(() => ({ series: [] })),
     ]);
 
-    const workouts = (workoutBody.series ?? []).map(normalizeWithingsWorkout);
+    const workouts = (workoutBody.series ?? [])
+      .map(normalizeWithingsWorkout)
+      .filter((event): event is NormalizedEvent => event !== null);
     const segments = sleepStagesBody.series ?? [];
     const sleeps = (sleepSummaryBody.series ?? []).map((s) => normalizeWithingsSleep(s, segments));
     return [...workouts, ...sleeps];
