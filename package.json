@@ -16,7 +16,7 @@
     "format": "turbo run format",
     "lint": "turbo run lint",
     "pack:check": "npm pack --dry-run --workspace @clipin/convex-wearables",
-    "release": "npm run release --workspace @clipin/convex-wearables --",
+    "publish:package": "npm publish --workspace @clipin/convex-wearables",
     "test": "turbo run test",
     "test:coverage": "npm run test:coverage --workspace @clipin/convex-wearables",
     "typecheck": "turbo run typecheck"
