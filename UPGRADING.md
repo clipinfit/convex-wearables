@@ -20,14 +20,30 @@ and no migration. Only data written by 2.1.0 from Withings is affected.
   dropped. `sleep_score` is no longer used as sleep efficiency when
   `sleep_efficiency` is missing.
 
-Existing rows are not rewritten. A pull sync over the affected range updates
-Withings workout types and sleep sessions in place, because their external IDs
-do not change. A re-sync does not delete the category 128 workouts that 2.1.0
-wrote: find them by type `golf` with source `withings` and delete them if needed.
-Measure points written by 2.1.0 keep their old series type: find
-them by the external ID suffix `:155` (stored as `withings_metabolic_age`) or
-`:12` (stored as `body_temperature`), and delete them if your app needs a clean
-history.
+Existing rows are not rewritten. A pull sync over the affected range patches
+Withings workouts, sleep sessions, and daily summaries in place, because their
+external IDs do not change. A patch only sets the fields that the new mapping
+produces, so some values written by 2.1.0 stay:
+
+- **`golf` workouts.** 2.1.0 wrote every Withings category 128 ("no activity")
+  record as `golf`, and stored real golf (27) as `alpine_skiing`. Collect the
+  external IDs of Withings `golf` workouts **before** the first sync with this
+  version: all of them come from category 128. After that sync, real golf
+  workouts also have type `golf`, so the type no longer identifies the wrong
+  rows; check the original Withings category before you treat a row as wrong.
+- **Sleep efficiency.** A sleep session that 2.1.0 gave a
+  `sleepEfficiencyScore` from `sleep_score` keeps that value when the source has
+  no `sleep_efficiency`.
+- **Daily summaries.** A Withings daily summary keeps a `sleepEfficiency` or
+  `bodyTemperature` value that 2.1.0 derived from the old mapping when the new
+  mapping produces no value for that field.
+- **Measure points.** Points written by 2.1.0 keep their old series type. Find
+  them by the external ID suffix `:155` (stored as `withings_metabolic_age`) or
+  `:12` (stored as `body_temperature`).
+
+The component has no public API to delete or clear a single event, point, or
+summary field. Exclude the affected rows when you read them, or, for a clean
+history, remove the user's data with `deleteAllUserData` and sync again.
 
 ## Version 2.1.0: New providers, webhook hardening, and sync reliability
 
