@@ -1,5 +1,25 @@
 # Upgrading and Data Migrations
 
+## Unreleased: Provider user ID repair
+
+Pull syncs now repair a connection that was stored without a provider user ID.
+This can happen when the provider profile request fails during the OAuth
+callback. Live webhooks are matched by that ID, so these connections did not
+receive webhook data.
+
+On the first batch of a sync, the component requests the provider profile one
+time with the valid token and stores the missing ID. It writes only empty
+fields of an active connection. It skips the repair when the OAuth grant
+changed or when another connection of the same provider already uses the ID. A
+failed repair does not fail the sync or change the connection status. The
+repair needs a provider that returns the profile for an access token. Polar and
+Withings return the user ID only in the OAuth token response, so those
+connections still need a reconnect.
+
+No schema change, migration, or host change is needed. The 2.1.0 note that
+WHOOP connections without an account ID must reconnect now applies only when
+the repair does not succeed, for example when the profile request keeps failing.
+
 ## Unreleased: Withings mapping fixes
 
 These fixes correct how Withings data is classified. They need no schema change

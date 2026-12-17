@@ -215,7 +215,7 @@ public status or component logs.
 | 401/403 callback | Header name, exact secret, raw-body proxy transformations, and WHOOP timestamp skew |
 | 413 callback | Route `maxBodyBytes`; for Suunto also verify the 5,000-sample limit |
 | 503 callback | Component schema/functions deployed and durable Workflow child installed |
-| `waiting_for_connection` | Provider user identity on the OAuth connection; wait for the bounded OAuth race retry |
+| `waiting_for_connection` | Provider user identity on the OAuth connection (user ID for WHOOP and Polar, username for Suunto); wait for the bounded OAuth race retry. A pull sync repairs a missing WHOOP ID; Polar needs a reconnect |
 | `failed` receipt | Provider credentials/token status and provider API availability; retry before payload expiry |
 | Polar `signing_secret_missing_recreate_required` | Delete the remote registration, then create it again to capture a new one-time secret |
 | Missing recent records | Confirm pull reconciliation is still scheduled; provider delivery is not a complete history |

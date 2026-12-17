@@ -343,6 +343,51 @@ export const updateStatus = internalMutation({
   },
 });
 
+/**
+ * Fill a provider identity that was not stored when the connection was made.
+ * Only empty fields of an active connection are written. The repair is skipped
+ * when the OAuth grant has changed, or when another connection of the same
+ * provider already uses the provider user ID.
+ */
+export const repairProviderIdentity = internalMutation({
+  args: {
+    connectionId: v.id("connections"),
+    oauthGrantId: v.optional(v.string()),
+    providerUserId: v.string(),
+    providerUsername: v.optional(v.string()),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const connection = await ctx.db.get(args.connectionId);
+    if (!connection || connection.status !== "active" || connection.providerUserId) return false;
+    if (connection.oauthGrantId !== args.oauthGrantId) return false;
+
+    const owner = await ctx.db
+      .query("connections")
+      .withIndex("by_provider_user", (idx) =>
+        idx.eq("provider", connection.provider).eq("providerUserId", args.providerUserId),
+      )
+      .first();
+    if (owner && owner._id !== connection._id) return false;
+
+    const patch: Partial<Doc<"connections">> = { providerUserId: args.providerUserId };
+    const providerUsername = args.providerUsername;
+    if (providerUsername && !connection.providerUsername) {
+      const usernameOwner = await ctx.db
+        .query("connections")
+        .withIndex("by_provider_username", (idx) =>
+          idx.eq("provider", connection.provider).eq("providerUsername", providerUsername),
+        )
+        .first();
+      if (!usernameOwner || usernameOwner._id === connection._id) {
+        patch.providerUsername = providerUsername;
+      }
+    }
+    await ctx.db.patch(connection._id, patch);
+    return true;
+  },
+});
+
 export async function setConnectionStatus(
   ctx: MutationCtx,
   connection: Doc<"connections">,
